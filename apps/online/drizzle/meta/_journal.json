@@ -57,6 +57,13 @@
       "when": 1795557788094,
       "tag": "0007_v1_wordpress_publication",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797266599183,
+      "tag": "0008_studio_story_settings",
+      "breakpoints": true
     }
   ]
 }

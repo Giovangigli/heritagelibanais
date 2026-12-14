@@ -1,7 +1,7 @@
 import {registerForPublishedEvent} from './event-registration-api.mjs';
 import {validPayload,findDraft} from './bridge-contract.mjs';
 import {renderStoryEmail,renderEventEmail} from './brevo-email.mjs';
-import {storyCreationIssue} from '../public/private-studio/composition-v2.mjs';
+import {STORY_EDITORIAL_INSTRUCTION,STORY_EDITORIAL_REQUEST_ID,storyCreationIssue} from '../public/private-studio/composition-v2.mjs';
 import {handleMailingRequest} from './mailing-api.mjs';
 import {handleInstagramRequest} from './instagram-api.mjs';
 import {resolveStudioAccess,studioStorageScope} from './studio-access.mjs';
@@ -14,6 +14,10 @@ const encoder=new TextEncoder();
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 const error=(message,status=400)=>Object.assign(new Error(message),{status});
 function database(env){if(!env.DB)throw error('La sauvegarde privée est indisponible.',503);return env.DB;}
+async function storyPrompt(env,workspaceId){
+  const saved=await database(env).prepare('SELECT prompt FROM studio_story_settings WHERE workspace_id = ?').bind(workspaceId).first();
+  return saved?.prompt ?? STORY_EDITORIAL_INSTRUCTION;
+}
 async function boundedBody(request,limit=MAX_BODY){
   if(Number(request.headers.get('content-length')||0)>limit)throw error('Le dossier est trop volumineux.',413);
   const reader=request.body?.getReader();if(!reader)return new Uint8Array();
@@ -187,6 +191,20 @@ export async function handleStudioRequest(request,env,user,{fetchImpl=fetch}={})
       const {role,canManageConnections,canScheduleMailing}=access;
       return json({role,canManageConnections,canScheduleMailing,storageScope:await studioStorageScope(user,access)});
     }
+    if(path==='/api/story-settings'&&['GET','POST'].includes(request.method)){
+      if(!access.canManageConnections)throw error('Ce réglage est réservé à l’administration du Studio.',403);
+      if(request.method==='GET')return json({prompt:await storyPrompt(env,access.workspaceUserId)});
+      const {prompt}=await bodyJson(request,32*1024);
+      if(typeof prompt!=='string'||prompt.length>4000)throw error('Le prompt peut contenir jusqu’à 4 000 caractères.');
+      const value=prompt.trim();
+      const db=database(env);
+      if(!value||value===STORY_EDITORIAL_INSTRUCTION){
+        await db.prepare('DELETE FROM studio_story_settings WHERE workspace_id = ?').bind(access.workspaceUserId).run();
+        return json({prompt:STORY_EDITORIAL_INSTRUCTION});
+      }
+      await db.prepare('INSERT INTO studio_story_settings (workspace_id,prompt) VALUES (?,?) ON CONFLICT(workspace_id) DO UPDATE SET prompt=excluded.prompt').bind(access.workspaceUserId,value).run();
+      return json({prompt:value});
+    }
     if(path==='/api/publication/status'&&request.method==='GET'){
       try{
         const token=await wordpressConnection(env,access);
@@ -341,9 +359,15 @@ export async function handleStudioRequest(request,env,user,{fetchImpl=fetch}={})
     }
     if(path==='/api/intake'&&request.method==='POST'){
       const payload=await bodyJson(request);if(!validPayload(payload))throw error('Texte ou photos invalides pour n8n.');
+      if(payload.schema===2&&payload.entreeComposition.mode==='revision'){
+        throw error('Modifiez les cartes directement dans l’aperçu.');
+      }
       if(payload.schema===2&&payload.transport?.action!=='poll'){
-        const issue=storyCreationIssue(payload.entreeComposition);
+        const composition=payload.entreeComposition;
+        const issue=storyCreationIssue(composition);
         if(issue)throw error(issue);
+        const editorial=composition.consignes_initiales.find(item=>item.id===STORY_EDITORIAL_REQUEST_ID);
+        if(composition.type==='recit'&&editorial)editorial.texte=await storyPrompt(env,access.workspaceUserId);
       }
       const personal=access.role==='personal';
       const token=await connection(env,access);

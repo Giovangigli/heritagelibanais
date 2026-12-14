@@ -10,6 +10,10 @@ export const sessions=sqliteTable('studio_sessions',{
   revision:integer('revision').notNull().default(1),
   updatedAt:text('updated_at').notNull(),
 });
+export const storySettings=sqliteTable('studio_story_settings',{
+  workspaceId:text('workspace_id').primaryKey(),
+  prompt:text('prompt').notNull(),
+});
 export const mailingJobs=sqliteTable('studio_mailing_jobs',{
   id:text('id').primaryKey(),
   userId:text('user_id').notNull(),
