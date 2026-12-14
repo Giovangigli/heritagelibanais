@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Studio privé · Héritage Libanais</title>
-  <link rel="stylesheet" href="studio-mvp.css?v=gabarits-v1">
+  <link rel="stylesheet" href="studio-mvp.css?v=retouches-v1">
   <link rel="stylesheet" href="studio-preview.css?v=gabarits-v1">
-  <script type="module" src="studio-mvp.js?v=gabarits-v1"></script>
+  <script type="module" src="studio-mvp.js?v=retouches-v1"></script>
 </head>
 <body>
   <a class="skip" href="#main">Aller au dossier</a>
   <header class="topbar">
     <div class="brand"><img src="../dist/assets/embleme-clair.svg" alt="Héritage Libanais"><span>Studio éditorial <small>Récits et évènements</small></span></div>
-    <span class="private-badge">Espace privé</span><a id="admin-connection-link" href="/setup" class="button secondary" hidden>Connexions</a>
+    <span class="private-badge">Espace privé</span><a id="admin-connection-link" href="/setup" class="button secondary" hidden>Réglages</a>
   </header>
   <p id="studio-loading" class="shell hint" role="status">Ouverture de votre dossier privé…</p>
   <main id="main" class="shell" inert>
@@ -113,7 +113,7 @@
         <section id="studio-review" class="panel review-panel" aria-labelledby="review-title">
           <div class="panel-head"><p class="eyebrow">Étape 02</p>
             <div class="review-heading"><h2 id="review-title" tabindex="-1">Aperçu</h2><button id="story-templates" class="template-info-button" type="button" popovertarget="story-template-info" aria-label="Voir les gabarits de récit" title="Gabarits de récit">i</button></div>
-            <p id="review-help">Relisez les cartes et modifiez directement leurs textes, images et mise en page. L’aperçu se met à jour immédiatement.</p>
+            <p id="review-help">Relisez les cartes. Vos modifications apparaissent dans l’aperçu.</p>
           </div>
           <section id="story-template-info" class="template-info" popover aria-labelledby="template-info-title">
             <div class="template-info-heading"><h3 id="template-info-title">Gabarits de récit</h3><button type="button" class="button secondary" popovertarget="story-template-info" popovertargetaction="hide">Fermer</button></div>
@@ -123,53 +123,38 @@
           <div id="proposal-empty" class="empty">Votre proposition apparaîtra ici après la composition.</div>
           <div id="proposal-area" hidden>
             <div id="story-version-bar" class="version-bar"><label for="version-select">Version affichée</label><select id="version-select"></select><span id="version-date"></span></div>
-            <div id="version-request" class="request-note" hidden></div>
-            <div id="revision-notice" class="revision-notice" tabindex="-1" aria-label="Modifications en attente" hidden>
-              <span role="status">Modifications en attente de validation. Valider crée une nouvelle version.</span>
-              <button id="accept-revision" type="button" class="button primary">Valider</button>
-              <button id="discard-revision" type="button" class="button secondary">Annuler</button>
-              <p id="revision-validation-error" class="hint error" role="status" hidden></p>
+            <div id="revision-notice" class="revision-notice" tabindex="-1" aria-label="Retouches du brouillon" hidden>
+              <span role="status">Vos retouches sont visibles dans l’aperçu.</span>
+              <button id="discard-revision" type="button" class="button secondary">Annuler les retouches</button>
             </div>
             <details id="site-preview" hidden>
               <summary>Aperçu de la page WordPress</summary>
               <iframe id="site-preview-frame" title="Aperçu de la page WordPress" sandbox="" referrerpolicy="no-referrer"></iframe>
             </details>
             <div id="card-workbench" class="card-workbench">
-            <div class="card-editing">
-            <section id="card-editor" class="card-editor" aria-labelledby="card-editor-title">
-              <h3 id="card-editor-title" tabindex="-1">Modifier la carte à la main</h3>
-              <div class="fields">
-                <label for="card-select">Carte affichée <select id="card-select"></select></label>
-                <label>Titre <textarea id="card-title" rows="2" placeholder="Sans titre sur cette carte"></textarea></label>
-                <label class="card-text-field">Texte <textarea id="card-body" rows="8" placeholder="Texte de cette carte"></textarea><small id="card-body-help">L’IA conserve vos modifications du texte sauf si vous lui demandez de le réécrire.</small></label>
-                <label>Gabarit <select id="card-layout"></select></label>
-                <label>Fond de la carte <select id="card-background"><option value="">Automatique · alterné</option><option value="sage">Vert pâle</option><option value="sand">Beige</option></select></label>
-                <label id="card-relief-field">Relief du texte <select id="card-relief"><option value="simple">Simple</option><option value="filet">Filet rouge</option><option value="intertitre">Intertitre rouge</option></select></label>
+              <div id="proposal-preview" class="carousel-preview" aria-label="Aperçu de la proposition visuelle">
+                <div class="carousel-head"><span id="preview-label">APERÇU · RÉCIT</span><span id="slide-counter">1 / 1</span></div>
+                <div id="slide-stage" class="story-preview-stage"><iframe id="slide-frame" class="story-preview-frame" title="Aperçu des cartes sur WordPress" sandbox="allow-same-origin" referrerpolicy="no-referrer" tabindex="-1"></iframe></div>
+                <div class="carousel-controls"><button id="slide-prev" type="button" aria-label="Carte précédente">←</button><button id="slide-next" type="button" aria-label="Carte suivante">→</button></div>
+                <p id="slide-fit-warning" class="slide-fit-warning" role="status"></p>
               </div>
-              <p id="card-edit-help" class="hint error" role="status" hidden></p>
-              <fieldset class="card-media-editor"><legend>Images de cette carte · dans l’ordre</legend><div id="card-media-list"></div><div class="add-card-media"><label for="card-add-media">Ajouter une image disponible</label><select id="card-add-media" aria-describedby="card-add-media-help"></select><button id="card-add-media-button" type="button" class="button secondary">Ajouter</button></div><p id="card-add-media-help" class="hint">Chaque image peut être utilisée une seule fois dans le carrousel. Pour la déplacer, retirez-la d’abord de sa carte.</p></fieldset>
-              <details id="card-practical-editor" class="card-practical-editor" hidden><summary>Modifier les informations pratiques</summary><div id="card-practical-fields" class="fields"></div></details>
-              <div class="card-order-actions"><button id="card-move-up" type="button" class="button secondary">← Déplacer avant</button><button id="card-move-down" type="button" class="button secondary">Déplacer après →</button><button id="card-add" type="button" class="button secondary">Ajouter une carte</button><button id="card-remove" type="button" class="button secondary">Retirer la carte</button></div>
-            </section>
-            <section id="correction-panel" class="card-editor correction-panel" aria-labelledby="correction-title">
-              <h3 id="correction-title">Modifier par IA</h3>
-              <p class="hint">La demande vise la carte affichée. Vous pouvez aussi indiquer un numéro de carte ou écrire « tout le récit ».</p>
-              <p id="revision-connection" class="hint" role="status">Vérification de la connexion au modèle…</p>
-              <div id="revision-connection-actions" class="action-row" hidden><button id="retry-connection" type="button" class="button secondary">Vérifier la connexion</button><a id="revision-setup-link" href="/setup" target="_blank" rel="noopener" class="button secondary" hidden>Configurer le modèle</a><button id="edit-without-ai" type="button" class="button secondary">Modifier à la main</button></div>
-              <label class="full-label" for="correction-request">Que faut-il changer ? <textarea id="correction-request" rows="3" placeholder="Ex. Ajoute un filet rouge sur cette carte. Ou raccourcis le texte de la carte 4."></textarea></label>
-              <p id="revision-basis" class="hint"></p>
-              <div class="action-row"><button id="save-revision" type="button" class="button primary">Envoyer la demande à l’IA</button></div>
-            </section>
-            </div>
-            <div id="proposal-preview" class="carousel-preview" aria-label="Aperçu de la proposition visuelle">
-              <div class="carousel-head"><span id="preview-label">APERÇU · RÉCIT</span><span id="slide-counter">1 / 1</span></div>
-              <div id="slide-stage" class="story-preview-stage"><iframe id="slide-frame" class="story-preview-frame" title="Aperçu des cartes sur WordPress" sandbox="allow-same-origin" referrerpolicy="no-referrer" tabindex="-1"></iframe></div>
-              <div class="carousel-controls"><button id="slide-prev" type="button" aria-label="Carte précédente">←</button><button id="slide-next" type="button" aria-label="Carte suivante">→</button></div>
-              <p id="slide-fit-warning" class="slide-fit-warning" role="status"></p>
-            </div>
+              <section id="card-editor" class="card-editor" aria-labelledby="card-editor-title">
+                <h3 id="card-editor-title" tabindex="-1">Modifier la carte</h3>
+                <div class="fields">
+                  <label for="card-select">Carte affichée <select id="card-select"></select></label>
+                  <label>Titre <textarea id="card-title" rows="2" placeholder="Sans titre sur cette carte"></textarea></label>
+                  <label class="card-text-field">Texte <textarea id="card-body" rows="8" placeholder="Texte de cette carte"></textarea><small id="card-body-help" hidden></small></label>
+                  <label>Gabarit <select id="card-layout"></select></label>
+                  <label>Fond de la carte <select id="card-background"><option value="">Automatique · alterné</option><option value="sage">Vert pâle</option><option value="sand">Beige</option></select></label>
+                  <label id="card-relief-field">Relief du texte <select id="card-relief"><option value="simple">Simple</option><option value="filet">Filet rouge</option><option value="intertitre">Intertitre rouge</option></select></label>
+                </div>
+                <p id="card-edit-help" class="hint error" role="status" hidden></p>
+                <fieldset class="card-media-editor"><legend>Images de cette carte · dans l’ordre</legend><div id="card-media-list"></div><div class="add-card-media"><label for="card-add-media">Ajouter une image disponible</label><select id="card-add-media" aria-describedby="card-add-media-help"></select><button id="card-add-media-button" type="button" class="button secondary">Ajouter</button></div><p id="card-add-media-help" class="hint">Chaque image peut être utilisée une seule fois dans le carrousel. Pour la déplacer, retirez-la d’abord de sa carte.</p></fieldset>
+                <details id="card-practical-editor" class="card-practical-editor" hidden><summary>Modifier les informations pratiques</summary><div id="card-practical-fields" class="fields"></div></details>
+                <div class="card-order-actions"><button id="card-move-up" type="button" class="button secondary">← Déplacer avant</button><button id="card-move-down" type="button" class="button secondary">Déplacer après →</button><button id="card-add" type="button" class="button secondary">Ajouter une carte</button><button id="card-remove" type="button" class="button secondary">Retirer la carte</button></div>
+              </section>
             </div>
             <div id="visual-direction" class="visual-direction"></div>
-            <section id="instruction-feedback" class="instruction-feedback" aria-labelledby="instruction-feedback-title" hidden><h3 id="instruction-feedback-title">Réponse aux consignes</h3><ul id="instruction-feedback-list"></ul></section>
             <details id="composition-diff" class="composition-diff" hidden><summary>Voir ce qui a changé</summary><ul id="composition-diff-list"></ul></details>
             <section id="event-output" class="event-output" aria-labelledby="event-output-title" hidden><h3 id="event-output-title">Fiche de l’évènement</h3><dl id="event-output-details"></dl></section>
             <div id="proposal-checks" class="proposal-checks"></div>
@@ -185,8 +170,8 @@
               <summary>Crédits et droits des images (facultatif)</summary>
               <div id="publication-images" class="fields"></div>
             </details>
-            <label class="confirmation"><input id="final-confirmation" type="checkbox"> J’ai relu cette version et je confirme sa publication sur le site.</label>
-            <div class="action-row"><button id="validate" type="button" class="button primary">Valider et publier sur le site</button></div>
+            <label class="confirmation"><input id="final-confirmation" type="checkbox"> J’ai relu l’aperçu et je confirme la publication sur le site.</label>
+            <div class="action-row"><button id="validate" type="button" class="button primary">Publier sur le site</button></div>
           </div>
           <div id="draft-panel" class="publication-result" hidden>
             <article class="site-card"><div class="site-art"><span id="card-theme">RÉCIT</span><img src="../dist/assets/embleme-clair.svg" alt=""></div><div class="site-copy"><span id="card-meta"></span><h3 id="draft-card-title"></h3><p id="card-summary"></p><span id="wordpress-status" class="draft-chip">PUBLICATION WORDPRESS</span></div></article>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readdirSync,readFileSync} from 'node:fs';
 import {handleStudioRequest,encryptToken,decryptToken} from './studio-api.mjs';
-import {buildCompositionInput} from '../public/private-studio/composition-v2.mjs';
+import {buildCompositionInput,STORY_EDITORIAL_INSTRUCTION,STORY_EDITORIAL_REQUEST_ID} from '../public/private-studio/composition-v2.mjs';
 import {emptyState,saveDossier,createProposal,markReady} from '../public/private-studio/studio-model.mjs';
 const origin='https://studio.example';
 const user={userId:'owner',email:'owner@example.org'};
@@ -150,6 +150,52 @@ test('a story with no recognized title gets an actionable message without a mode
   assert.equal(result.status,400);
   assert.match((await result.json()).error,/Titre du récit/);
   assert.equal(calls,0);
+});
+test('AI retouch requests stop at the Studio before reaching n8n', async () => {
+  const {env}=setup();
+  configureWorkspace(env);
+  env.N8N_STUDIO_WEBHOOK_TOKEN=token;
+  const dossier={title:'Le cèdre',sourceText:'Le cèdre est un symbole du Liban.'};
+  const currentOutput={title:dossier.title,slides:[{layout:'cover',title:dossier.title},{layout:'text',body:dossier.sourceText}]};
+  const entreeComposition=buildCompositionInput({dossier,currentOutput,mode:'revision',instruction:'Raccourcis le texte.'});
+  let calls=0;
+  const result=await handleStudioRequest(request('/api/intake','POST',{schema:2,dossier,entreeComposition,photos:[]}),env,user,{
+    fetchImpl:async()=>{calls++;return missingJob();},
+  });
+  assert.equal(result.status,400);
+  assert.match((await result.json()).error,/directement dans l’aperçu/);
+  assert.equal(calls,0);
+});
+test('the owner can change the editorial prompt used for the shared workspace’s next story', async () => {
+  const {env}=setup();
+  configureWorkspace(env);
+  env.N8N_STUDIO_WEBHOOK_TOKEN=token;
+  const settings='/api/story-settings';
+  const load=()=>handleStudioRequest(request(settings),env,user);
+  const save=(prompt,actor=user)=>handleStudioRequest(request(settings,'POST',{prompt}),env,actor);
+  assert.equal((await (await load()).json()).prompt,STORY_EDITORIAL_INSTRUCTION);
+  assert.equal((await handleStudioRequest(request(settings),env,editor)).status,403);
+  assert.equal((await save('Une modification non autorisée.',editor)).status,403);
+  assert.equal((await save('x'.repeat(4001))).status,400);
+  const prompt='Présente chaque période historique en deux phrases.';
+  assert.equal((await (await save(prompt)).json()).prompt,prompt);
+  assert.equal((await (await load()).json()).prompt,prompt);
+
+  const dossier={title:'Le cèdre',sourceText:'Le cèdre est un symbole du Liban.'};
+  const entreeComposition=buildCompositionInput({dossier});
+  const draft={title:dossier.title,summary:dossier.sourceText,cards:'Deux cartes.',caption:''};
+  const compose=expected=>handleStudioRequest(request('/api/intake','POST',{
+    schema:2,dossier,entreeComposition,photos:[],
+  }),env,editor,{
+    fetchImpl:async(_url,{body})=>{
+      const {consignes_initiales}=JSON.parse(body).entreeComposition;
+      assert.equal(consignes_initiales.find(item=>item.id===STORY_EDITORIAL_REQUEST_ID).texte,expected);
+      return Response.json({output:draft});
+    },
+  });
+  assert.equal((await compose(prompt)).status,200);
+  assert.equal((await (await save(STORY_EDITORIAL_INSTRUCTION)).json()).prompt,STORY_EDITORIAL_INSTRUCTION);
+  assert.equal((await compose(STORY_EDITORIAL_INSTRUCTION)).status,200);
 });
 test('validation publishes once and Studio can move only its tracked post to WordPress Trash',async()=>{
   const {env,sql}=setup();env.WORDPRESS_ACCESS_TOKEN='server-secret';

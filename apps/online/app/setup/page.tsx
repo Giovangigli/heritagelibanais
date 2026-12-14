@@ -12,17 +12,19 @@ export default async function Setup(){
   return <main className="setup-shell">
     <Image src="/dist/assets/signature-clair.svg" alt="Héritage Libanais" width={180} height={164} unoptimized/>
     <p className="eyebrow">STUDIO PRIVÉ</p>
-    <h1>Connexions du Studio</h1>
+    <h1>Réglages du Studio</h1>
     <h2>WordPress</h2>
     {access?.canManageConnections
       ? <WordPressConnectionForm/>
       : <p>La connexion WordPress est gérée par l’administration du Studio.</p>}
-    <h2>Modèle de rédaction</h2>
+    <h2>Connexion n8n</h2>
     {!access?.canManageConnections
       ? <p>La connexion est gérée par l’administration du Studio.</p>
       : hostingManaged
         ? <p>Le jeton n8n est géré dans les réglages de l’hébergement.</p>
         : <><p>Enregistrez le jeton du workflow n8n de production. Le Studio le conserve chiffré côté serveur.</p><ConnectionForm/></>}
+    {access?.canManageConnections && <p>Le modèle et le prompt système se règlent dans le workflow n8n. <a href="https://giovangigli.app.n8n.cloud/" target="_blank" rel="noopener noreferrer">Ouvrir n8n</a></p>}
+    {access?.canManageConnections && <p><a href="/setup/editorial">Réglages éditoriaux</a></p>}
     <a href="/private-studio/studio.html">Revenir au Studio</a>
   </main>;
 }

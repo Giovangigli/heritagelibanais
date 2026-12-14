@@ -321,58 +321,6 @@ export function resolveRevisionScope(comp, instruction, selection = null) {
 }
 
 /** Infer a bounded edit from the request, using the displayed card when no other card is named. */
-export function resolveFreeRevisionScope(comp, instruction, displayedId) {
-  const fold = value => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/’/g, "'");
-  const clauses = fold(instruction)
-    .split(/\bsans (?:changer|modifier|retoucher|toucher|reecrire)\b/)[0]
-    .split(/[,;\n]|\b(?:mais|puis|et)\b/)
-    .map(part => part.trim())
-    .filter(part => !/^(?:garde|garder|conserve|conserver|preserve|preserver)\b/.test(part) || /^(?:garde|garder|conserve|conserver) seulement\b/.test(part));
-  const query = clauses.join(' ');
-  const cards = comp.cartes || [];
-  const numbers = [...query.matchAll(/\b(?:cartes?|slides?)\s*(?:n[°o]?\s*)?(\d+)\b/g)].map(match => Number(match[1]) - 1);
-  const ordinals = ['premiere', 'deuxieme', 'troisieme', 'quatrieme', 'cinquieme', 'sixieme', 'septieme', 'huitieme', 'neuvieme', 'dixieme'];
-  ordinals.forEach((word, index) => { if (query.includes(word + ' carte')) numbers.push(index); });
-  if (/\b(?:derniere carte|derniere diapositive)\b/.test(query)) numbers.push(cards.length - 1);
-  if (!numbers.length && /\b(?:couverture|affiche)\b/.test(query)) numbers.push(0);
-  if (!numbers.length && comp.type === 'evenement' && /\bfiche\b/.test(query)) numbers.push(1);
-  if (numbers.some(index => !cards[index])) return [];
-  const all = /\b(?:tout|toutes?)\s+(?:le recit|le texte|le carrousel|les cartes|la composition)\b|\bl'ensemble\b|\b(?:les|ces)\s+(?:deux|trois|quatre|cinq|\d+)\s+(?:differentes?\s+)?sections\b/.test(query);
-  const recompose = /\b(?:recompos\w*|reorganis\w*|reagenc\w*|reordonn\w*)\b/.test(query);
-  const global = all || recompose && /\b(?:recit|carrousel|composition|les cartes)\b/.test(query);
-  const explicit = resolveRevisionScope(comp, instruction);
-  const targets = numbers.length ? [...new Set(numbers)].map(index => cards[index]) : global ? cards : cards.filter(card => explicit.some(scope => scope.startsWith('carte:' + card.id + '/')));
-  if (!targets.length) targets.push(...cards.filter(card => card.id === displayedId));
-  const textEdit = /\b(?:reecri\w*|reformul\w*|alleg\w*|racc?ourci\w*|enjoliv\w*|embelli\w*|fluidifi\w*|condens\w*|au present|orthographe|faute)\b/.test(query)
-    || clauses.some(part => /\b(?:corrig\w*|modifi\w*|remplac\w*|chang\w*|ajout\w*|retir\w*|supprim\w*|enlev\w*|simplifi\w*|retravail\w*|enrichi\w*|clarifi\w*)\b.*\b(?:text[e]?|titre|phrase|mot|formulation|expression)\b/.test(part))
-    || explicit.some(scope => scope.startsWith('texte:'));
-  const relief = /\b(?:rouge|filet|relief|intertitres?|encadr\w*|surlign\w*|mettre en avant|met[st]? en avant|mettre en valeur)\b/.test(query);
-  const media = /\b(?:images?|photos?|visuels?|medias?|portraits?|cadrage|recadr\w*|cercle|annotation)\b/.test(query);
-  const layout = /\b(?:gabarit|mise en page|colonnes|disposition|superpos\w*|cote a cote|aer\w*|l'une sous l'autre|l'une en dessous de l'autre)\b/.test(query);
-  const scope = explicit.filter(item => item.startsWith('champ:') || !numbers.length && !global && item.startsWith('texte:'));
-  if (global && recompose) scope.push('composition');
-  if (textEdit && !scope.some(item => item.startsWith('texte:'))) {
-    const title = /\btitre\b/.test(query);
-    for (const card of targets) for (const id of card.blocs) {
-      const block = comp.textes.find(item => item.id === id);
-      if (block && (title ? block.role === 'titre' : block.role === 'corps')) scope.push('texte:' + id);
-    }
-    if (!global && targets.length === 1 && /\b(?:ajout\w*|inser\w*)\b.*\b(?:phrase|texte)\b/.test(query)) scope.push('texte:+', 'carte:' + targets[0].id + '/blocs');
-  }
-  for (const card of targets) {
-    const prefix = 'carte:' + card.id + '/';
-    if (relief && comp.type === 'recit' && card.gabarit !== 'couverture') scope.push(prefix + 'relief');
-    if (media || recompose && !global) scope.push(prefix + 'medias');
-    if (layout || recompose && !global || media && /\b(?:retir\w*|supprim\w*|enlev\w*|ajout\w*|seulement|sans image)\b/.test(query)) scope.push(prefix + 'gabarit');
-    if (!media && !textEdit && !relief && /\b(?:retir\w*|supprim\w*|enlev\w*)\b.*\bcarte\b/.test(query) && targets.length === 1 && cards.length > 2 && card.gabarit !== 'couverture') {
-      const index = cards.indexOf(card);
-      const neighbor = cards[index + 1] || cards[index - 1];
-      scope.push(prefix + 'retrait', 'carte:' + neighbor.id + '/blocs');
-    }
-  }
-  return [...new Set(scope)];
-}
-
 export function buildCompositionInput({ dossier = {}, photos = [], currentOutput = null, mode, instruction, scope, requestId, baseVersion, editorial = true } = {}) {
   const revision = mode === 'revise' || mode === 'revision' || (!mode && Boolean(currentOutput));
   const current = revision ? ensureComposition(currentOutput, dossier, photos) : null;

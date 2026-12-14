@@ -1,6 +1,6 @@
 import {eventIconPreviewUrl,renderEventPage} from './studio-event-page.mjs';
 import { workflowStepIndex, emptyState, emptyEvent, contentType, EVENT_ICONS, eventIcon, eventPreviewMatches, separateDossiers, eventDetails, dossierGaps, hasIntake, saveDossier, createProposal, proposalSlides, publicationMedia, archive, createStudioSession, requestStudioComposition } from './studio-model.mjs';
-import { buildCompositionInput, storyCreationIssue, applyCompositionResponse, compositionToLegacy, editCompositionCard, ensureComposition, validateCompositionState, CARD_BACKGROUNDS, MEDIA_COUNTS, STORY_GABARITS, resolveFreeRevisionScope, suggestImageLayout } from './composition-v2.mjs';
+import { buildCompositionInput, storyCreationIssue, applyCompositionResponse, compositionToLegacy, editCompositionCard, ensureComposition, validateCompositionState, CARD_BACKGROUNDS, MEDIA_COUNTS, STORY_GABARITS, suggestImageLayout } from './composition-v2.mjs';
 import {renderStoryPreview, renderStoryTemplate} from './studio-publication-page.mjs';
 import {renderInstagramJpeg} from './studio-instagram-render.mjs';
 
@@ -34,7 +34,6 @@ try {
   }
 } catch { /* The online draft can still be restored. */ }
 $('admin-connection-link').hidden = !studioAccess.canManageConnections;
-$('revision-setup-link').hidden = !studioAccess.canManageConnections;
 $('mailing-confirmation').hidden = !studioAccess.canScheduleMailing;
 $('mailing-send').hidden = !studioAccess.canScheduleMailing;
 const newMediaId = () => globalThis.crypto?.randomUUID?.() || 'media-' + Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -150,7 +149,7 @@ async function openPublishedDossier(post,button) {
   const target=contentType(state.dossier)===type?state:state.otherDossier;
   const openEditor=()=>{
     focusStep(type==='evenement'?'dossier-title':'card-editor-title');
-    feedback(type==='evenement'?'Modifiez la saisie puis actualisez l’aperçu.':'Modifiez les cartes puis validez une nouvelle version.');
+    feedback(type==='evenement'?'Modifiez la saisie puis actualisez l’aperçu.':'Modifiez les cartes dans l’aperçu puis publiez la mise à jour.');
   };
   if (target?.draft?.wordpressPostId===post.post_id) {
     openEditorialWorkspace(type);
@@ -188,8 +187,6 @@ async function openPublishedDossier(post,button) {
 function syncGenerationControls() {
   const running = Boolean(session.active);
   form.querySelector('button[type="submit"]').disabled = running;
-  $('save-revision').disabled = running;
-  $('accept-revision').disabled = running;
   for (const id of ['archive']) $(id).disabled = running;
   if (state.proposals.length) updateProposalGaps({ ...currentProposal(), output: readOutput() });
   $('cancel-generation').hidden = !running;
@@ -197,10 +194,9 @@ function syncGenerationControls() {
   form.setAttribute('aria-busy', String(running));
 }
 function cancelGeneration(message = 'Attente annulée. Votre dossier et vos versions sont conservés.') {
-  const isCreation = session.active?.kind === 'create';
   if (!session.cancel()) return;
   syncGenerationControls();
-  feedback(message, false, isCreation ? 'compose-feedback' : 'message');
+  feedback(message, false, 'compose-feedback');
 }
 function discardResetUndo() {
   if (!resetSnapshot) return;
@@ -229,14 +225,12 @@ function resetDossier() {
     mediaUrls: new Map(mediaUrls), rightsUrls: new Map(rightsUrls),
     selectedVersion, slideIndex,
     confirmed: $('final-confirmation').checked,
-    correction: $('correction-request').value,
   };
   session.invalidate();
   state = {...emptyState(contentType(state.dossier)),otherDossier:state.otherDossier}; media = []; selectedVersion = 0; slideIndex = 0;
   mediaFiles.clear(); mediaPreviews.clear(); mediaUrls.clear(); rightsUrls.clear();
   form.reset();
   $('final-confirmation').checked = false;
-  $('correction-request').value = '';
   feedback('', false, 'compose-feedback');
   updateStoryPreview('');
   $('dossier-details').open = false;
@@ -256,7 +250,6 @@ function undoReset() {
   setForm(); updateGaps(); render(); syncGenerationControls();
   slideIndex = previous.slideIndex; if (state.proposals.length) renderSlide();
   $('final-confirmation').checked = previous.confirmed;
-  $('correction-request').value = previous.correction;
   $('reset-notice').hidden = true;
   feedback('Dossier précédent restauré avec ses images et ses versions.');
 }
@@ -282,7 +275,6 @@ function openEditorialWorkspace(type) {
     slideIndex = 0;
     form.reset();
     $('final-confirmation').checked = false;
-    $('correction-request').value = state.correctionRequest || '';
     feedback('');
     feedback('', false, 'compose-feedback');
     setForm(); updateGaps({save:false}); render(); syncGenerationControls();
@@ -416,10 +408,6 @@ async function refreshBridgeStatus(signal) {
   $('intake-status').textContent = (ready
     ? 'Modèle connecté. Vous pouvez composer une proposition à partir du texte et des aperçus des images.'
     : unavailable + ' Vos saisies et l’édition manuelle restent disponibles.') + checked;
-  $('revision-connection').textContent = ready
-    ? 'Le modèle est connecté. Vous pouvez envoyer une demande à l’IA.' + checked
-    : unavailable + ' Vous pouvez modifier et enregistrer cette version à la main.' + checked;
-  $('revision-connection-actions').hidden = ready;
   return ready;
 }
 function focusStep(id) {
@@ -427,7 +415,6 @@ function focusStep(id) {
   target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   target.focus({ preventScroll: true });
 }
-function focusManualEditor() { focusStep('card-editor-title'); }
 function act(operation, success) {
   try {
     state = operation();
@@ -479,7 +466,6 @@ function updateContentType() {
   updateRegistrationField();
   $('story-photos-field').hidden = isEvent;
   $('event-visual-field').hidden = !isEvent;
-  $('story-version-bar').hidden = isEvent;
   $('dossier-preview-button').textContent = isEvent ? 'Prévisualiser la page' : 'Générer l’aperçu';
   $('drop-zone').querySelector('strong').textContent = isEvent ? 'Glissez une image ici' : 'Glissez les images ici';
   $('drop-zone').querySelector('span').textContent = isEvent ? 'ou choisissez un fichier' : 'ou cliquez pour choisir une ou plusieurs images';
@@ -574,6 +560,7 @@ function renderPublicationImageMetadata(entry) {
       return field;
     };
     const update = (key, value) => {
+      $('final-confirmation').checked = false;
       item[key] = value;
       const source = media.find(image => image.id === item.id);
       if (source) source[key] = value;
@@ -673,8 +660,8 @@ function pendingRevision() {
   const draft = state.manualDraft;
   return draft && draft.fromVersion === currentProposal()?.number ? draft : null;
 }
-function stageRevision(output, request = pendingRevision()?.request) {
-  state.manualDraft = { fromVersion: currentProposal().number, output, request };
+function stageRevision(output) {
+  state.manualDraft = { fromVersion: currentProposal().number, output, at: new Date().toISOString() };
 }
 function nextBaseVersion() { return 'base-' + newMediaId(); }
 function cardTexts(comp, card) {
@@ -703,29 +690,25 @@ function compositionDiff(previous, next) {
   if (JSON.stringify(previous.pratique) !== JSON.stringify(next.pratique)) changes.push('Informations pratiques mises à jour.');
   return changes;
 }
-function savePendingRevision() {
+function publicationPreview() {
   const draft = pendingRevision();
-  if (!draft || session.active) return;
-  const issues = manualCompositionIssues(draft.output.composition);
-  const error = $('revision-validation-error');
-  error.textContent = issues.join(' ');
-  error.hidden = !issues.length;
-  if (issues.length) return;
+  if (!draft) return state;
   const previous = currentProposal();
-  const output = structuredClone(draft.output);
-  const request = draft.request || 'Retouches manuelles depuis V' + previous.number;
-  const number = (state.proposals.at(-1)?.number || 0) + 1;
-  const basis = structuredClone(previous.basis);
-  if (output.contentType === 'evenement') basis.event = { ...emptyEvent(), ...structuredClone(output.event || {}) };
-  const entry = { number, at: new Date().toISOString(), basis, output, request, diff: compositionDiff(canonicalOutput(previous).composition, output.composition) };
-  state.proposals.push(entry); state.status = 'Proposition'; delete state.manualDraft;
-  state.history.push({ status: state.status, at: entry.at, note: 'V' + number + ' · ' + request });
-  selectedVersion = number;
-  $('final-confirmation').checked = false;
-  persist();
-  render();
-  $('version-select').focus({ preventScroll: true });
-  feedback('Modifications validées dans la version V' + number + '.');
+  const output = draft.output;
+  const number = state.proposals.at(-1).number + 1;
+  const basis = { ...previous.basis };
+  if (output.contentType === 'evenement') basis.event = { ...emptyEvent(), ...output.event };
+  const entry = {
+    number, at: draft.at || new Date().toISOString(), basis, output,
+    diff: compositionDiff(canonicalOutput(previous).composition, output.composition),
+  };
+  return {
+    ...state,
+    manualDraft: null,
+    status: 'Proposition',
+    proposals: [...state.proposals, entry],
+    history: [...state.history, { status: 'Proposition', at: entry.at, note: 'V' + number + ' · Retouches depuis V' + previous.number }],
+  };
 }
 function manualEdit(transform, rerenderEditor = false) {
   const entry = currentProposal(); if (!entry) return;
@@ -735,7 +718,8 @@ function manualEdit(transform, rerenderEditor = false) {
     const comp = transform(structuredClone(currentComposition()));
     comp.base_version = nextBaseVersion(); comp.retours = []; comp.operations = [];
     stageRevision(compositionToLegacy(comp, entry.basis));
-    $('revision-validation-error').hidden = true;
+    $('final-confirmation').checked = false;
+    renderWorkflow();
     persist(); renderSlide(); renderVersionFeedback();
     if (rerenderEditor) renderCardEditor();
     renderEventOutput({ ...entry, output: readOutput() });
@@ -755,17 +739,6 @@ function manualCompositionIssues(comp) {
   catch(error){if(!issues.length)issues.push(error.message);}
   return issues;
 }
-function preserveCompositionAlerts(previous, next) {
-  if (!previous) return next;
-  const alive = new Set([...next.cartes.map((item)=>item.id),...next.textes.map((item)=>item.id),...next.medias.map((item)=>item.id)]);
-  const oldIds = new Set([...previous.cartes.map((item)=>item.id),...previous.textes.map((item)=>item.id),...previous.medias.map((item)=>item.id)]);
-  const received = new Set(next.alertes.map((alert)=>alert.code+'|'+alert.cible));
-  const retained = previous.alertes.filter((alert)=>{
-    const target=String(alert.cible||'').replace(/^(?:carte|texte|media):/,'').split('/')[0];
-    return (!oldIds.has(target)||alive.has(target))&&!received.has(alert.code+'|'+alert.cible);
-  });
-  return { ...next, alertes:[...retained,...next.alertes] };
-}
 function updateProposalGaps(entry) {
   const versionGaps = dossierGaps({ ...entry.basis, event: entry.output.event || entry.basis.event });
   const missingPhotos = contentType(entry.basis) === 'evenement'
@@ -773,14 +746,16 @@ function updateProposalGaps(entry) {
     : proposalSlides(entry).some(slide => slide.mediaItems.some(item => !mediaUrls.has(item.id)));
   const note = $('validation-gaps');
   const outdated = eventPreviewOutdated(entry);
+  const invalidRetouch = pendingRevision() && manualCompositionIssues(entry.output.composition).length > 0;
   note.textContent = outdated ? 'La saisie a changé. Actualisez l’aperçu avant de publier.' : versionGaps.length
     ? 'Informations manquantes dans cette proposition (' + versionGaps.join(', ') + '). Complétez-la avant de continuer.'
     : missingPhotos ? 'Rattachez les photos de cette version avant de publier.'
+    : invalidRetouch ? 'Vérifiez les retouches signalées dans l’éditeur avant de publier.'
     : '';
   note.hidden = !note.textContent;
-  const blocked = Boolean(pendingRevision()) || versionGaps.length > 0 || missingPhotos || outdated;
+  const blocked = invalidRetouch || versionGaps.length > 0 || missingPhotos || outdated;
   $('validate').disabled = publishing || Boolean(session.active) || blocked;
-  $('validate').textContent = state.draft?.wordpressStatus==='publish' ? 'Valider et mettre à jour sur le site' : 'Valider et publier sur le site';
+  $('validate').textContent = state.draft?.wordpressStatus==='publish' ? 'Mettre à jour sur le site' : 'Publier sur le site';
 }
 function readOutput() {
   return pendingRevision()?.output ?? canonicalOutput();
@@ -808,30 +783,20 @@ function renderEventOutput(entry) {
   }
   checks.hidden = !messages.length;
 }
-function renderRevisionControls(entry) {
+function renderPublicationControls(entry) {
   const pending = Boolean(pendingRevision());
   $('revision-notice').hidden = !pending;
   $('version-select').disabled = pending;
   const isLatest = Boolean(entry && entry.number === state.proposals.at(-1)?.number);
-  $('validation-panel').hidden = pending || !isLatest || !['Proposition', 'Prêt à valider'].includes(state.status);
+  const ready = isLatest && ['Proposition', 'Prêt à valider'].includes(state.status);
+  $('validation-panel').hidden = !pending && !ready;
   $('draft-panel').hidden = pending || !state.draft;
   $('publication-panel').hidden = $('validation-panel').hidden && $('draft-panel').hidden;
   return pending;
 }
 function renderVersionFeedback() {
   const entry = currentProposal(); const comp = currentComposition();
-  const pending = renderRevisionControls(entry);
-  $('revision-basis').textContent = 'Base : V' + entry.number + (pending ? ' avec les modifications affichées.' : '.') + ' Carte affichée : ' + (slideIndex + 1) + '.';
-  const labels = { appliquee:'Appliquée', deja_satisfaite:'Déjà satisfaite', a_preciser:'À préciser', impossible:'Impossible', contradictoire:'Contradictoire', en_attente:'En attente' };
-  const list = $('instruction-feedback-list'); list.replaceChildren();
-  for (const retour of comp?.retours || []) {
-    const item = document.createElement('li'); item.className = 'instruction-' + retour.etat;
-    const tag = document.createElement('strong'); tag.textContent = labels[retour.etat] || retour.etat;
-    item.append(tag, document.createTextNode(' · ' + retour.message));
-    if (retour.cibles?.length) { const targets = document.createElement('small'); targets.textContent = retour.cibles.join(', '); item.append(targets); }
-    list.append(item);
-  }
-  $('instruction-feedback').hidden = !list.children.length;
+  const pending = renderPublicationControls(entry);
   const changes = pending ? compositionDiff(canonicalOutput(entry).composition, comp) : entry.diff || [];
   const diff = $('composition-diff-list'); diff.replaceChildren();
   for (const message of changes) { const li = document.createElement('li'); li.textContent = message; diff.append(li); }
@@ -858,9 +823,8 @@ function renderCardEditor() {
   selectOptions($('card-select'), comp.cartes.map((item,index) => [String(index), 'Carte ' + (index + 1) + ' · ' + (cardTexts(comp,item).title || templateLabel(item.gabarit))]), String(slideIndex));
   $('card-title').value = copy.title; $('card-body').value = copy.body;
   $('card-body').disabled=comp.type==='recit' && slideIndex===0;
-  $('card-body-help').textContent = $('card-body').disabled
-    ? 'La couverture contient uniquement le titre, modifiable ci-dessus. Choisissez une autre carte pour modifier le texte du récit.'
-    : 'L’IA conserve vos modifications du texte sauf si vous lui demandez de le réécrire.';
+  $('card-body-help').hidden = !$('card-body').disabled;
+  $('card-body-help').textContent = 'Choisissez une autre carte pour modifier le texte du récit.';
   const layouts = comp.type === 'evenement' || slideIndex === 0 ? [card.gabarit] : STORY_GABARITS.filter(layout => layout !== 'couverture');
   selectOptions($('card-layout'), layouts.map(layout => [layout === 'comparaison' && card.gabarit === 'document_detail' ? card.gabarit : layout, templateLabel(layout)]), card.gabarit);
   $('card-background').value = card.fond ?? '';
@@ -1001,17 +965,17 @@ function fitStoryPreview() {
   const frame = $('slide-frame');
   const viewportWidth = document.documentElement.clientWidth;
   frame.style.width = viewportWidth + 'px';
-  const box = frame.contentDocument?.querySelector('.studio-story-carousel');
-  if (!box || !stage.clientWidth) return;
-  const bounds = box.getBoundingClientRect();
+  // The WordPress section includes spacing below the cards for the public page.
+  const track = frame.contentDocument?.querySelector('.studio-story-carousel [data-carousel-track]');
+  if (!track || !stage.clientWidth) return;
+  const bounds = track.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return;
   const scale = Math.min(1, stage.clientWidth / bounds.width);
   const left = (stage.clientWidth - bounds.width * scale) / 2 - bounds.left * scale;
   frame.style.height = Math.ceil(bounds.height) + 'px';
   frame.style.transform = `translateX(${left}px) scale(${scale})`;
-  stage.style.height = Math.ceil(bounds.height * scale) + 'px';
+  stage.style.height = bounds.height * scale + 'px';
 
-  const track = box.querySelector('[data-carousel-track]');
   const cards = track.children;
   if (cards[slideIndex]) track.scrollLeft = cards[slideIndex].offsetLeft - cards[0].offsetLeft;
 }
@@ -1058,7 +1022,7 @@ const practicalLabels={titre_affiche:'Titre de l’affiche',date_debut:'Date de 
 
 function renderWorkflow() {
   const labels = ['Saisie', 'Aperçu', 'Publication'];
-  const current = [0, 1, 1, 2][workflowStepIndex(state.status)];
+  const current = pendingRevision() ? 1 : [0, 1, 1, 2][workflowStepIndex(state.status)];
   $('current-status').textContent = state.status === 'Archivé' ? 'Dossier archivé' : labels[current];
   const steps = $('steps'); steps.replaceChildren();
   labels.forEach((label, index) => {
@@ -1074,6 +1038,7 @@ function render() {
   updatePreviewVisibility();
   $('proposal-empty').hidden = state.proposals.length > 0;
   $('proposal-area').hidden = state.proposals.length === 0;
+  $('story-version-bar').hidden = contentType(state.dossier) === 'evenement' || state.proposals.length < 2;
   if (state.proposals.length) {
     const select = $('version-select'); select.replaceChildren();
     state.proposals.forEach((entry) => {
@@ -1084,8 +1049,6 @@ function render() {
     const entry = currentProposal();
     canonicalOutput(entry);
     $('version-date').textContent = new Date(entry.at).toLocaleString('fr-FR');
-    $('version-request').hidden = !entry.request;
-    $('version-request').textContent = entry.request ? 'Demande ayant conduit à cette version : ' + entry.request : '';
     const displayed = { ...entry, output: readOutput() };
     updateProposalGaps(displayed);
     const siteEvent = displayed.output.siteEvent === true;
@@ -1093,7 +1056,7 @@ function render() {
     $('review-title').textContent = siteEvent ? 'Aperçu sur le site' : 'Aperçu';
     $('review-help').textContent = siteEvent
       ? 'Relisez la page de l’événement. Modifiez-la depuis la saisie.'
-      : 'Relisez les cartes et modifiez directement leurs textes, images et mise en page. L’aperçu se met à jour immédiatement.';
+      : 'Relisez les cartes. Vos modifications apparaissent dans l’aperçu.';
     if (siteEvent) {
       $('site-preview').open = true;
       renderWordPressPreview(displayed);
@@ -1103,9 +1066,8 @@ function render() {
     if (siteEvent) {
       $('event-output').hidden = true;
       $('visual-direction').textContent = '';
-      $('instruction-feedback').hidden = true;
       $('composition-diff').hidden = true;
-      renderRevisionControls(entry);
+      renderPublicationControls(entry);
     } else {
       renderSlide();
       renderCardEditor();
@@ -1113,13 +1075,12 @@ function render() {
   } else {
     $('site-preview').hidden = true;
     $('review-title').textContent = 'Aperçu';
-    $('review-help').textContent = 'Relisez les cartes et modifiez directement leurs textes, images et mise en page. L’aperçu se met à jour immédiatement.';
+    $('review-help').textContent = 'Relisez les cartes. Vos modifications apparaissent dans l’aperçu.';
     $('version-select').replaceChildren();
     $('version-date').textContent = '';
-    renderRevisionControls();
+    renderPublicationControls();
   }
   renderPublicationImageMetadata(currentProposal());
-  $('revision-validation-error').hidden = true;
   if (state.draft) {
     const draft = state.draft;
     if (emailDraftKey !== draft.validatedAt) {
@@ -1244,7 +1205,7 @@ async function contactSheetData(dossier, job, files) {
   }
   return canvas.toDataURL('image/jpeg', 0.78);
 }
-async function sendIntake(dossier, revision, job) {
+async function sendIntake(dossier, job) {
   session.assertCurrent(job);
   if (dossier.media.length > 8) throw new Error('Le premier essai n8n accepte huit photos au maximum.');
   const files = new Map(mediaFiles);
@@ -1265,10 +1226,9 @@ async function sendIntake(dossier, revision, job) {
   }
   const contactSheetDataUrl = await contactSheetData(dossier, job, files);
   session.assertCurrent(job);
-  const entreeComposition = buildCompositionInput({ dossier, photos, currentOutput: revision?.previousOutput, mode: revision ? 'revision' : 'creation', instruction: revision?.instruction, scope: revision?.scope, requestId: newMediaId() });
+  const entreeComposition = buildCompositionInput({ dossier, photos, requestId: newMediaId() });
   const issue = storyCreationIssue(entreeComposition);
   if (issue) throw new Error(issue);
-  job.compositionInput = entreeComposition;
   const result = await requestStudioComposition({ schema: 2, dossier, entreeComposition, photos, contactSheetDataUrl, reliefDisponible: true }, {
     signal: job.controller.signal,
     onProgress: ({ message }) => {
@@ -1276,9 +1236,8 @@ async function sendIntake(dossier, revision, job) {
     },
   });
   session.assertCurrent(job);
-  if (revision && currentComposition()?.base_version !== entreeComposition.base_version) throw new Error('La version affichée a changé. Cette réponse a été ignorée pour conserver vos modifications.');
   if (!result.output.compositionResponse) throw new Error('La connexion n8n ne renvoie pas la réponse de composition vérifiable. Cette réponse a été ignorée.');
-  const composition = preserveCompositionAlerts(revision?.previousOutput?.composition,applyCompositionResponse(entreeComposition, result.output.compositionResponse, { currentVersion: entreeComposition.base_version, appliedRequestIds: revision?.previousOutput?.composition?.applied_requests || [] }));
+  const composition = applyCompositionResponse(entreeComposition, result.output.compositionResponse, { currentVersion: entreeComposition.base_version });
   return { ...result.output, ...compositionToLegacy(composition, dossier), compositionResponse: result.output.compositionResponse };
 }
 function prepareSiteEvent(dossier) {
@@ -1305,7 +1264,8 @@ form.addEventListener('submit', async (event) => {
     true,
   );
   if (dossier.contentType !== 'evenement' && pendingRevision()) {
-    if ($('studio-output').hidden) return showComposeFeedback('Revenez au récit pour valider ou annuler sa retouche en cours.', true);
+    if ($('studio-output').hidden) return showComposeFeedback('Revenez au récit pour publier ou annuler les retouches en cours.', true);
+    showComposeFeedback('Pour générer un autre aperçu, annulez les retouches en cours.', true);
     return focusStep('revision-notice');
   }
   if (dossier.contentType === 'evenement') {
@@ -1329,7 +1289,7 @@ form.addEventListener('submit', async (event) => {
     session.assertCurrent(job);
     if (!remote) throw new Error('La composition est momentanément indisponible. Vos saisies sont conservées.');
     showComposeFeedback('Préparation de la proposition…');
-    const output = await sendIntake(dossier, null, job);
+    const output = await sendIntake(dossier, job);
     session.assertCurrent(job);
     if (output.composition && !output.composition.cartes?.length) {
       const messages = [...(output.composition.retours || []).map((item)=>item.message), ...(output.composition.alertes || []).map((item)=>item.message)];
@@ -1340,6 +1300,7 @@ form.addEventListener('submit', async (event) => {
     const prepared = act(() => createProposal(saveDossier(state, dossier), output), 'Proposition prête à relire.');
     showComposeFeedback('');
     updateGaps();
+    if (prepared) $('final-confirmation').checked = false;
     if (prepared) requestAnimationFrame(() => {
       if (!session.isEpochCurrent(job.epoch) || job.controller.signal.aborted) return;
       focusStep('review-title');
@@ -1410,6 +1371,7 @@ dropZone.addEventListener('drop', (event) => { event.preventDefault(); dropZone.
 $('version-select').addEventListener('change', (event) => {
   const requestedVersion=Number(event.target.value);
   cancelGeneration('La version affichée a changé : la réponse en attente sera ignorée.');
+  $('final-confirmation').checked = false;
   selectedVersion=requestedVersion;slideIndex=0;render();
 });
 function showCard(index) {
@@ -1452,74 +1414,22 @@ $('card-remove').addEventListener('click',()=>manualEdit((comp)=>{
   // Removing a card moves its text to its neighbour, preserving every source block.
   target.blocs=slideIndex>=comp.cartes.length?[...target.blocs,...removed.blocs]:[...removed.blocs,...target.blocs];slideIndex=Math.min(slideIndex,comp.cartes.length-1);return comp;
 },true));
-$('accept-revision').addEventListener('click', savePendingRevision);
-$('edit-without-ai').addEventListener('click',focusManualEditor);
-$('retry-connection').addEventListener('click',()=>refreshBridgeStatus());
 $('discard-revision').addEventListener('click', () => {
-  cancelGeneration();
   delete state.manualDraft;
+  $('final-confirmation').checked = false;
   persist();
   render();
-  $('version-select').focus({ preventScroll: true });
-  feedback('Modifications annulées. La version enregistrée est restaurée.');
-});
-$('correction-request').addEventListener('input', () => {
-  state.correctionRequest = $('correction-request').value;
-  persist();
-});
-$('save-revision').addEventListener('click',async()=>{
-  const field = $('correction-request');
-  const submitted = field.value;
-  const instruction = submitted.trim();
-  if(!instruction)return feedback('Décrivez la modification à appliquer à cette version.',true);
-  const entry = currentProposal();
-  const pending = pendingRevision();
-  const previousOutput = structuredClone(readOutput());
-  if (pending) {
-    const issues = manualCompositionIssues(previousOutput.composition);
-    if (issues.length) return feedback(issues.join(' '), true);
-  }
-  const scope=resolveFreeRevisionScope(previousOutput.composition,instruction,selectedCard().id);
-  if(!scope.length)return feedback('Précisez la retouche et la carte concernée. Par exemple « Ajoute un filet rouge sur la carte 2 ».',true);
-  const job=session.start('revise');const basis=structuredClone(entry.basis);
-  syncGenerationControls();
-  try{
-    if(!await refreshBridgeStatus(job.controller.signal)) {
-      session.assertCurrent(job);
-      feedback('L’envoi à l’IA est indisponible. Vous pouvez utiliser l’éditeur manuel au-dessus.',true);
-      return;
-    }
-    session.assertCurrent(job);
-    feedback('L’IA prépare votre demande à partir de V'+entry.number+'…');
-    const output=await sendIntake(basis,{instruction,previousOutput,scope},job);session.assertCurrent(job);
-    const comp=output.composition;
-    const unchanged=JSON.stringify({textes:comp.textes,cartes:comp.cartes,pratique:comp.pratique})===JSON.stringify({textes:previousOutput.composition.textes,cartes:previousOutput.composition.cartes,pratique:previousOutput.composition.pratique});
-    const needsDetail = ['a_preciser','impossible'].includes(comp.statut);
-    if (!needsDetail && field.value === submitted) state.correctionRequest = field.value = '';
-    if(unchanged){
-      // Feedback belongs to the request; an unchanged plan does not create a duplicate version.
-      const target = pending ?? entry;
-      target.output = { ...target.output, composition: { ...target.output.composition, retours: comp.retours, alertes: comp.alertes, statut: comp.statut, applied_requests: comp.applied_requests } };
-    } else {
-      stageRevision(output, instruction);
-    }
-    persist();
-    render();
-    if (unchanged) feedback(comp.retours.map(item=>item.message).join(' ') || 'La version est déjà conforme à votre demande.', needsDetail);
-    else {
-      feedback('Retouche IA prête à relire.');
-      focusStep('revision-notice');
-    }
-  }catch(error){if(session.isCurrent(job))feedback(error.message,true);}
-  finally{if(session.finish(job))syncGenerationControls();}
+  $('card-editor-title').focus({ preventScroll: true });
+  feedback('Retouches annulées. La version précédente est affichée.');
 });
 $('cancel-generation').addEventListener('click',()=>cancelGeneration());
 $('reset-dossier').addEventListener('click', resetDossier);
 $('undo-reset').addEventListener('click', undoReset);
 $('validate').addEventListener('click', async () => {
   if (!$('final-confirmation').checked) return feedback('Confirmez la relecture du texte et des visuels.', true);
-  if (publishing || (currentProposal() && eventPreviewOutdated(currentProposal()))) return;
+  if (publishing || $('validate').disabled || $('validation-panel').hidden) return;
   if (cloudConflict) return showSessionConflict(true);
+  const preview = structuredClone(publicationPreview());
   publishing = true;
   $('studio-workspace').inert = true;
   const button=$('validate');button.disabled=true;const updating=state.draft?.wordpressStatus==='publish';
@@ -1528,7 +1438,7 @@ $('validate').addEventListener('click', async () => {
     clearTimeout(cloudSaveTimer);
     while(cloudSaving) await new Promise(resolve=>setTimeout(resolve,50));
     if (cloudConflict) return showSessionConflict(true);
-    const response=await fetch('/api/publication/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:cloudRevision,preview:state}),signal:AbortSignal.timeout(25000)});
+    const response=await fetch('/api/publication/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:cloudRevision,preview}),signal:AbortSignal.timeout(25000)});
     const result=await response.json();
     if (result.code==='session_conflict') {
       persist();
@@ -1536,6 +1446,8 @@ $('validate').addEventListener('click', async () => {
     }
     if(!response.ok)throw new Error(result.error||'La publication a échoué.');
     state=result.state;
+    selectedVersion = state.draft.version;
+    $('final-confirmation').checked = false;
     cloudPending=false;
     localStorage.setItem(storageKey,JSON.stringify(state));
     if (result.revision===null) {
@@ -1551,7 +1463,8 @@ $('validate').addEventListener('click', async () => {
   finally {
     publishing = false;
     $('studio-workspace').inert = false;
-    if (currentProposal()) updateProposalGaps(currentProposal());
+    if (currentProposal()) updateProposalGaps({ ...currentProposal(), output: readOutput() });
+    if (cloudPending) void saveCloudSession();
   }
 });
 $('wordpress-connect').addEventListener('click',async()=>{
@@ -2147,7 +2060,6 @@ $('mailing-send').addEventListener('click',async()=>{
   }
 });
 $('mailing-preview').disabled=true;
-$('correction-request').value=state.correctionRequest||'';
 setForm();
 mailingTab(contentType(state.dossier)==='evenement'?'event':'editor');
 $('main').inert=false;
