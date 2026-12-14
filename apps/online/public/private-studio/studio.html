@@ -176,24 +176,8 @@
           <div id="draft-panel" class="publication-result" hidden>
             <article class="site-card"><div class="site-art"><span id="card-theme">RÉCIT</span><img src="../dist/assets/embleme-clair.svg" alt=""></div><div class="site-copy"><span id="card-meta"></span><h3 id="draft-card-title"></h3><p id="card-summary"></p><span id="wordpress-status" class="draft-chip">PUBLICATION WORDPRESS</span></div></article>
             <p id="draft-details" class="hint"></p>
-            <div class="action-row"><a id="wordpress-link" class="button secondary" href="#" target="_blank" rel="noopener" hidden>Voir sur le site</a><button id="prepare-mailing" type="button" class="button primary">Préparer la Newsletter</button><button id="wordpress-trash" type="button" class="button secondary">Retirer du site</button></div>
-            <section class="email-workbench" aria-labelledby="email-workbench-title">
-              <h3 id="email-workbench-title">Préparer la Newsletter</h3>
-              <p class="hint">Prévisualisez un e-mail à partir de ce dossier validé. Aucun e-mail n’est envoyé depuis cet aperçu.</p>
-              <div class="fields">
-                <label>Titre de l’e-mail <input id="email-title" type="text"></label>
-                <label>Introduction <textarea id="email-intro" rows="4"></textarea></label>
-                <label>Lien vers la page publiée <input id="email-url" type="url" placeholder="https://heritage-libanais.fr/..."></label>
-              </div>
-              <div class="action-row"><button id="email-preview-button" type="button" class="button secondary">Prévisualiser l’e-mail</button></div>
-              <p id="email-preview-status" class="hint" role="status"></p>
-              <div id="email-preview-panel" hidden>
-                <p><strong>Objet :</strong> <span id="email-preview-subject"></span></p>
-                <p><strong>Aperçu :</strong> <span id="email-preview-preheader"></span></p>
-                <iframe id="email-preview-frame" title="Aperçu de l’e-mail" sandbox=""></iframe>
-              </div>
-            </section>
-            <button id="archive" type="button" class="button secondary">Archiver le dossier local</button>
+            <div class="action-row"><a id="wordpress-link" class="button primary" href="#" target="_blank" rel="noopener" hidden>Voir sur le site</a><button id="prepare-mailing" type="button" class="button secondary">Ouvrir dans Mailing</button></div>
+            <details class="publication-management"><summary>Gérer la publication</summary><div class="action-row"><button id="wordpress-trash" type="button" class="button secondary">Retirer du site</button><button id="archive" type="button" class="button secondary">Archiver le dossier local</button></div></details>
           </div>
         </section>
       </div>
@@ -237,22 +221,42 @@
       <div class="mailing-card"><h3>Reel</h3><p>En préparation</p></div>
     </section>
     <section id="mailing-view" class="mailing-view" aria-labelledby="mailing-title" hidden>
-      <div class="panel-head"><p class="eyebrow">La Newsletter / Diffusion</p><h2 id="mailing-title">Préparer un envoi</h2><p>Choisissez une publication et un modèle, puis personnalisez le mail avant de programmer son envoi.</p></div>
-      <details id="mailing-automation" class="mailing-card">
-        <summary>Modèles d’e-mails automatiques</summary>
-        <p>Maquettes à prévisualiser. Les déclencheurs et la livraison restent à vérifier.</p>
-        <label>Modèle <select id="mailing-automation-template"><option value="welcome">Bienvenue dans La Newsletter</option><option value="registration">Confirmation d’inscription à un événement</option><option value="unsubscribe">Confirmation de désinscription de La Newsletter</option></select></label>
-        <button id="mailing-automation-preview" type="button" class="button secondary">Prévisualiser le modèle</button>
+      <div class="panel-head"><h2 id="mailing-title">Mailing</h2></div>
+      <nav class="studio-tabs" aria-label="Rubriques Mailing">
+        <button id="mailing-tab-dashboard" type="button" class="studio-tab active" aria-current="page" aria-controls="mailing-dashboard">Envois</button>
+        <button id="mailing-tab-compose" type="button" class="studio-tab" aria-controls="mailing-compose">Préparer un envoi</button>
+        <button id="mailing-tab-automation" type="button" class="studio-tab" aria-controls="mailing-automation">Automatiques</button>
+      </nav>
+      <section id="mailing-dashboard" class="mailing-card" aria-labelledby="mailing-dashboard-title">
+        <div class="mailing-card-head"><h3 id="mailing-dashboard-title">Suivi des envois</h3><button id="mailing-jobs-refresh" type="button" class="button secondary">Actualiser</button></div>
+        <p id="mailing-jobs-status" class="hint" role="status"></p>
+        <h4>Programmés</h4>
+        <ul id="mailing-jobs-upcoming" class="mailing-jobs"></ul>
+        <p id="mailing-jobs-upcoming-empty" class="hint" hidden>Aucun envoi à venir depuis le Studio.</p>
+        <h4>Historique</h4>
+        <ul id="mailing-jobs-history" class="mailing-jobs"></ul>
+        <p id="mailing-jobs-history-empty" class="hint" hidden>Aucun envoi passé depuis le Studio.</p>
+      </section>
+      <section id="mailing-automation" class="mailing-card" aria-labelledby="mailing-automation-title" hidden>
+        <h3 id="mailing-automation-title">E-mails automatiques</h3>
+        <dl class="mailing-automation-list">
+          <div><dt>Bienvenue dans La Newsletter</dt><dd><strong>Actif.</strong> WordPress le déclenche après inscription à La Newsletter.</dd></div>
+          <div><dt>Confirmation d’abonnement par lien</dt><dd>Modèle de l’ancien parcours d’inscription.</dd></div>
+          <div><dt>Confirmation d’inscription à un événement</dt><dd>Disponible en envoi manuel depuis un événement publié.</dd></div>
+          <div><dt>Confirmation de désinscription de La Newsletter</dt><dd>Modèle disponible. Aucun déclencheur d’e-mail configuré.</dd></div>
+        </dl>
+        <label>Aperçu des modèles <select id="mailing-automation-template"><option value="welcome">Bienvenue dans La Newsletter</option><option value="opt_in">Confirmation d’abonnement par lien</option><option value="registration">Confirmation d’inscription à un événement</option><option value="unsubscribe">Confirmation de désinscription de La Newsletter</option></select></label>
         <p id="mailing-automation-subject" role="status"></p>
-        <iframe id="mailing-automation-frame" title="Aperçu du modèle automatique" sandbox hidden width="100%" height="520"></iframe>
-      </details>
-      <div id="mailing-connection" class="mailing-card">
-        <h3>Connexion à Brevo</h3><p id="mailing-connection-status" class="hint" role="status">Vérification de la connexion…</p>
-        <details id="mailing-setup" hidden><summary>Gérer la connexion Brevo</summary><p class="hint">Réglage administrateur. Renseignez une fois la clé API v3 réservée au Studio. La clé est chiffrée côté serveur.</p><label>Clé API v3 Brevo <input id="mailing-api-key" type="password" autocomplete="new-password" placeholder="Clé API v3"></label><button id="mailing-connect" type="button" class="button secondary">Vérifier et enregistrer</button></details>
+        <iframe id="mailing-automation-frame" title="Aperçu du modèle automatique" sandbox hidden></iframe>
+      </section>
+      <div id="mailing-compose" hidden>
+      <details id="mailing-connection" class="mailing-card">
+        <summary>Connexion à Brevo</summary><p id="mailing-connection-status" class="hint" role="status">Vérification de la connexion…</p>
+        <details id="mailing-setup" hidden><summary>Gérer la connexion Brevo</summary><label>Clé API v3 Brevo <input id="mailing-api-key" type="password" autocomplete="new-password" placeholder="Clé API v3"></label><button id="mailing-connect" type="button" class="button secondary">Vérifier et enregistrer</button></details>
         <button id="mailing-recheck" type="button" class="button secondary">Vérifier la connexion</button>
-      </div>
+      </details>
       <div class="mailing-card">
-        <div class="mailing-card-head"><h3>1. Publication</h3><button id="mailing-refresh" type="button" class="button secondary">Actualiser les publications</button></div>
+        <div class="mailing-card-head"><h3>Contenu de l’e-mail</h3><button id="mailing-refresh" type="button" class="button secondary">Actualiser</button></div>
         <label>Récit ou événement publié <select id="mailing-post"><option value="">Chargement des publications…</option></select></label>
         <label id="mailing-purpose-field" hidden>Mail à envoyer
           <select id="mailing-purpose">
@@ -278,7 +282,7 @@
         <label>Introduction de l’e-mail <textarea id="mailing-intro" rows="4" maxlength="1200" placeholder="Présentez ce récit ou cet événement en quelques phrases."></textarea></label>
       </div>
       <div class="mailing-card">
-        <h3>2. Destinataires et aperçu</h3>
+        <h3>Destinataires et aperçu</h3>
         <label>Destinataires
           <select id="mailing-audience-select" disabled>
             <option value="newsletter">Abonnés confirmés à la Newsletter</option>
@@ -287,19 +291,24 @@
           </select>
         </label>
         <p id="mailing-audience" class="hint" role="status">Choisissez une publication.</p>
-        <div id="mailing-event-list" hidden>
+        <details id="mailing-event-list" hidden><summary>Gérer la liste des inscrits</summary>
           <button id="mailing-sync-list" type="button" class="button secondary">Synchroniser les inscrits dans Brevo</button>
           <p id="mailing-sync-status" class="hint" role="status">La liste Brevo est réservée aux inscriptions à cet événement.</p>
-        </div>
-        <p id="mailing-quota-note" class="hint">Le Studio programme jusqu’à 250 e-mails par jour, à 10 h, à partir du lendemain.</p>
+        </details>
         <button id="mailing-preview" type="button" class="button secondary">Actualiser l’aperçu du mail</button>
         <p id="mailing-preview-status" class="hint" role="status"></p>
         <div id="mailing-preview-panel" hidden><p><strong>Objet :</strong> <span id="mailing-subject"></span></p><p><strong>Aperçu :</strong> <span id="mailing-preheader"></span></p><iframe id="mailing-preview-frame" title="Aperçu de la Newsletter" sandbox=""></iframe></div>
       </div>
       <div class="mailing-card">
-        <h3 id="mailing-send-title">3. Programmer l’envoi</h3><label id="mailing-confirmation" class="confirmation"><input id="mailing-confirm" type="checkbox"> <span id="mailing-confirm-label">J’ai relu le contenu, le lien et les destinataires. Je veux programmer cet envoi dans Brevo.</span></label>
-        <button id="mailing-send" type="button" class="button primary" disabled>Programmer dans Brevo</button><p id="mailing-send-status" class="hint" role="status"></p>
+        <h3>Envoi</h3>
+        <label>Quand envoyer ? <select id="mailing-delivery"><option value="scheduled">Programmer à 10 h, heure de Paris</option><option value="now">Envoyer maintenant</option></select></label>
+        <label id="mailing-date-field">Premier jour d’envoi <input id="mailing-date" type="date" aria-describedby="mailing-quota-note"></label>
+        <p id="mailing-quota-note" class="hint"></p>
+        <ul id="mailing-delivery-plan" class="mailing-plan" hidden></ul>
+        <label id="mailing-confirmation" class="confirmation"><input id="mailing-confirm" type="checkbox"> <span id="mailing-confirm-label"></span></label>
+        <button id="mailing-send" type="button" class="button primary" disabled>Programmer l’envoi</button><p id="mailing-send-status" class="hint" role="status"></p>
         <div id="mailing-job" class="mailing-job" hidden></div>
+      </div>
       </div>
     </section>
   </main>

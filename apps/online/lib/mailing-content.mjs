@@ -11,7 +11,7 @@ function publicationImage(html) {
   for (const [tag] of html.matchAll(/<img\b[^>]*>/gi)) {
     const attrs = new Map(Array.from(tag.matchAll(/\s([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g), ([, name, doubleQuoted, singleQuoted]) => [name.toLowerCase(), decode(doubleQuoted ?? singleQuoted)]));
     const attr = name => attrs.get(name) || '';
-    if (/\b(?:logo|new-cover-mark)\b/i.test(attr('class')) || attr('aria-hidden') === 'true') continue;
+    if (/\b(?:logo|new-cover-mark|studio-event-pictogram)\b/i.test(attr('class')) || attr('aria-hidden') === 'true') continue;
     try {
       const url = new URL(attr('src'));
       if (url.protocol !== 'https:' || !/\.(?:png|jpe?g|gif|webp)$/i.test(url.pathname)) continue;
@@ -19,6 +19,26 @@ function publicationImage(html) {
     } catch { /* Ignore relative or invalid image URLs. */ }
   }
   return {};
+}
+function editorialImage(html,type) {
+  const cover=type==='recit'
+    ? html.match(/<article\b[^>]*(?:\bdata-slide\b|\bnew-story-cover\b)[^>]*>[\s\S]*?<\/article>/i)
+    : html.match(/<header\b[^>]*\bevent-hero\b[^>]*>[\s\S]*?<\/header>/i);
+  const scope=cover?.[0]??html;
+  for(const [figure] of scope.matchAll(/<figure\b[^>]*>[\s\S]*?<\/figure>/gi)){
+    const image=publicationImage(figure);
+    if(!image.imageUrl)continue;
+    return {...image,imageCredit:plain(figure.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i)?.[1])};
+  }
+  return publicationImage(scope);
+}
+function eventFacts(html) {
+  const facts=new Map();
+  const practical=html.match(/<section\b[^>]*class=["'][^"']*\bevent-practical\b[^"']*["'][^>]*>([\s\S]*?)<\/section>/i)?.[1]||'';
+  for(const [,label,value] of practical.matchAll(/<dt\b[^>]*>([\s\S]*?)<\/dt>\s*<dd\b[^>]*>([\s\S]*?)<\/dd>/gi)){
+    facts.set(plain(label).toLowerCase(),plain(value));
+  }
+  return {venue:facts.get('lieu'),address:facts.get('adresse'),city:facts.get('ville'),price:facts.get('tarif')};
 }
 
 export function parsePublishedPosts(posts,now=Date.now(),{includePastEvents=false}={}){
@@ -54,7 +74,7 @@ export function parsePublishedPosts(posts,now=Date.now(),{includePastEvents=fals
     }
     const introMatch=html.match(/class=["'][^"']*(?:new-slide-copy|event-story-copy)[^"']*["'][^>]*>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/i);
     const intro=plain(introMatch?.[1]||'').slice(0,600);
-    return [{id:post.id,type,title,url,publishedAt:post.date||'',intro,eventDate,date,...(type === 'evenement' ? {past,registrationSource,registrationUrl} : {}),...publicationImage(html)}];
+    return [{id:post.id,type,title,url,publishedAt:post.date||'',intro,eventDate,date,...(type === 'evenement' ? {past,registrationSource,registrationUrl,...eventFacts(html)} : {}),...editorialImage(html,type)}];
   }).sort((a,b)=>b.publishedAt.localeCompare(a.publishedAt));
 }
 export async function fetchPublishedContent(fetchImpl=fetch,{includePastEvents=false}={}){

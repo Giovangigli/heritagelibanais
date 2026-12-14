@@ -446,3 +446,43 @@ test('WordPress event registrants drive the recipient count, and their CSV stays
   const csv=await call('registrations.csv?postId=16',{actor:owner,access:ownerAccess,fetchImpl,listWordPressRegistrations});
   assert.match(await csv.text(),/"'=Nom","attendee@example.test"/);
 });
+
+test('explicit delivery is bound to the preview and an event confirmation can send now',async()=>{
+  const {db,sql}=database();
+  const eventDate=new Date(Date.now()+7*86400000).toISOString();
+  const event={id:13,link:'https://heritage-libanais.fr/rencontre/',title:{rendered:'Une rencontre'},content:{rendered:`<article class="event-hero studio-native-registration"><time datetime="${eventDate}">Date</time></article>`}};
+  sql.prepare('INSERT INTO studio_event_registrations VALUES (?,?,?,?,?,?)').run('a','owner',13,'registered@example.test','A',eventDate);
+  const providerStub=eventProvider([]);
+  const requests=[];
+  const fetchImpl=(url,options)=>{
+    const target=new URL(url);
+    if(target.hostname==='heritage-libanais.fr')return Response.json([event]);
+    if(target.pathname==='/v3/smtp/email')requests.push(JSON.parse(options.body));
+    return providerStub.fetchImpl(url,options);
+  };
+  const shared={db,env:{BREVO_API_KEY:'shared-service-key'},fetchImpl,method:'POST'};
+  const draft={postId:13,purpose:'confirmation',delivery:'now'};
+  const preview=await (await call('preview',{...shared,body:draft})).json();
+  assert.deepEqual(preview.delivery.batches,[{count:1,scheduledAt:null}]);
+  const send={...draft,confirmed:true,contentHash:preview.contentHash,requestId:crypto.randomUUID()};
+  await assert.rejects(call('send',{...shared,body:{...send,delivery:'scheduled'}}),/ont changé/);
+  const received=await (await call('send',{...shared,body:send})).json();
+  assert.equal(received.job.status,'submitted');
+  assert.equal(received.job.batches[0].status,'submitted');
+  assert.equal(requests.length,1);
+  assert.equal(Object.hasOwn(requests[0],'scheduledAt'),false);
+  assert.match(requests[0].textContent,/Votre inscription/);
+  const tooLate=await (await call('preview',{...shared,body:{...draft,delivery:'scheduled',sendDate:eventDate.slice(0,10)}})).json();
+  assert.match(tooLate.audience.problem,/72 heures/);
+});
+
+test('a chosen newsletter date is returned in the plan at 10 in Paris',async()=>{
+  const {db}=database();
+  const date=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+  const readProvider=provider({contacts:[{id:1,email:'one@example.test',attributes:{HL_SIGNUP_SOURCE:'heritage-libanais.fr/la-lettre',HL_CONSENT_VERSION:'v1'}}]});
+  const fetchImpl=(url,options)=>new URL(url).hostname==='heritage-libanais.fr'?Response.json(published):readProvider(url,options);
+  const response=await call('preview',{method:'POST',body:{postId:12,delivery:'scheduled',sendDate:date},db,env:{BREVO_API_KEY:'shared-service-key'},fetchImpl});
+  const {delivery}=await response.json();
+  assert.equal(delivery.batches[0].scheduledAt.slice(0,10),date);
+  assert.equal(new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',timeStyle:'short'}).format(new Date(delivery.batches[0].scheduledAt)),'10:00');
+});

@@ -207,11 +207,35 @@ function offsetForParis(utcDate){
   const m=tz.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
   return m?(m[1]==='-'?-1:1)*(Number(m[2])*60+Number(m[3]||0)):60;
 }
-export function nextParisMorning(daysFromToday,now=new Date()){
-  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
-  const get=type=>Number(parts.find(p=>p.type===type)?.value);
-  const rough=new Date(Date.UTC(get('year'),get('month')-1,get('day')+daysFromToday,10));
+const DAY_MS=86400000;
+function parisMorning(date,days=0){
+  const [year,month,day]=date.split('-').map(Number);
+  const rough=new Date(Date.UTC(year,month-1,day+days,10));
   return new Date(rough.getTime()-offsetForParis(rough)*60000).toISOString();
+}
+function parisDate(now) {
+  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
+  return ['year','month','day'].map(type=>parts.find(part=>part.type===type)?.value).join('-');
+}
+export function nextParisMorning(daysFromToday,now=new Date()){
+  return parisMorning(parisDate(now),daysFromToday);
+}
+function deliveryOptions(input,kind) {
+  const mode=input.delivery??(kind==='newsletter_unregistered'?'now':'scheduled');
+  if(!['now','scheduled'].includes(mode))throw failure('Choisissez un mode d’envoi.');
+  const date=input.sendDate??'';
+  if(date && (mode!=='scheduled'||typeof date!=='string'||!/^20\d{2}-\d{2}-\d{2}$/.test(date)||
+      !Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)){
+    throw failure('Indiquez une date d’envoi valide.');
+  }
+  return {mode,date};
+}
+function deliveryPlan({mode,date},count,now=Date.now()){
+  const today=new Date(now);
+  return Array.from({length:Math.ceil(count/DAY_CAP)},(_,index)=>({
+    count:Math.min(DAY_CAP,count-index*DAY_CAP),
+    scheduledAt:mode==='now'?null:date?parisMorning(date,index):nextParisMorning(index+1,today),
+  }));
 }
 async function resolvedEmail(input,fetchImpl){
   if(!Number.isSafeInteger(input?.postId))throw failure('Choisissez une publication.');
@@ -233,9 +257,9 @@ async function resolvedEmail(input,fetchImpl){
   if(kind!=='newsletter'&&post.registrationSource==='none')throw failure('Cet événement ne propose pas d’inscription.');
   const defaultIntro=(isEvent && purpose==='invitation' ? post.intro : '') || (isEvent ? model.intro : post.intro || 'Découvrez notre nouveau récit sur le site d’Héritage Libanais.');
   const intro=input.intro?.trim()||defaultIntro;
-  const common={title:post.title,intro,url:post.url,imageUrl:post.imageUrl,imageAlt:post.imageAlt,subject:input.subject?.trim(),previewText:input.previewText?.trim()};
-  const email=isEvent?renderEventEmail({...common,date:post.date,past:post.past,venue:post.venue,registrationUrl:post.registrationUrl,purpose}):renderStoryEmail(common);
-  return {post,email,purpose,intro,kind};
+  const common={title:post.title,intro,url:post.url,imageUrl:post.imageUrl,imageAlt:post.imageAlt,imageCredit:post.imageCredit,subject:input.subject?.trim(),previewText:input.previewText?.trim()};
+  const email=isEvent?renderEventEmail({...common,date:post.date,past:post.past,venue:post.venue,city:post.city,address:post.address,price:post.price,registrationUrl:post.registrationUrl,purpose}):renderStoryEmail(common);
+  return {post,email,purpose,intro,kind,delivery:deliveryOptions(input,kind)};
 }
 
 async function registrationPage(post,afterEmail,{db,workspaceUserId,listWordPressRegistrations}){
@@ -285,22 +309,24 @@ async function mailingAudience({post,kind},input,{db,workspaceUserId,connectionK
   return {people:subscribers.filter(person=>!registered.has(emailKey(person.email))),excluded,registeredCount};
 }
 
-function audienceProblem({post,purpose,kind},{people,problem}){
+function audienceProblem({post,purpose,kind,delivery},{people,problem},plan,now){
   if(problem)return problem;
   if(!people.length)return kind==='event_registrants'?'Aucune inscription pour cet événement.':'Aucun abonné éligible pour cet envoi.';
-  if(kind==='newsletter_unregistered'){
-    if(people.length>DAY_CAP)return `Une relance immédiate est limitée à ${DAY_CAP} destinataires.`;
-    return Date.parse(post.eventDate)>Date.now()?null:'Cet événement a déjà commencé.';
-  }
+  if(delivery.mode==='now' && people.length>DAY_CAP)return `Un envoi immédiat est limité à ${DAY_CAP} destinataires.`;
   if(people.length>MAX_AUDIENCE)return `Cet envoi dépasse la limite de ${MAX_AUDIENCE} destinataires.`;
-  if(post.type==='evenement'&&purpose!=='thanks'&&Date.parse(post.eventDate)<=Date.parse(nextParisMorning(Math.ceil(people.length/DAY_CAP)))){
+  if(delivery.mode==='now')return post.type==='evenement'&&purpose!=='thanks'&&Date.parse(post.eventDate)<=now?'Cet événement a déjà commencé.':null;
+  const first=Date.parse(plan[0].scheduledAt);
+  const last=Date.parse(plan.at(-1).scheduledAt);
+  if(first<=now)return 'Le premier créneau doit être dans le futur.';
+  if(kind==='event_registrants'&&last>now+3*DAY_MS)return 'Brevo permet de programmer les e-mails aux inscrits jusqu’à 72 heures à l’avance.';
+  if(post.type==='evenement'&&purpose!=='thanks'&&Date.parse(post.eventDate)<=last){
     return 'L’envoi ne peut pas atteindre tous les destinataires avant l’événement.';
   }
   return null;
 }
 
-function mailingHash({post,email,purpose,kind},people){
-  return hash({postId:post.id,registrationSource:post.registrationSource,email,purpose,kind,recipients:people?.map(person=>kind==='event_registrants'?person.email:[person.id,emailKey(person.email)])??null});
+function mailingHash({post,email,purpose,kind,delivery},people,plan){
+  return hash({postId:post.id,registrationSource:post.registrationSource,email,purpose,kind,delivery,plan,recipients:people?.map(person=>kind==='event_registrants'?person.email:[person.id,emailKey(person.email)])??null});
 }
 
 async function hash(value){const bytes=new TextEncoder().encode(JSON.stringify(value));return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');}
@@ -319,8 +345,10 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
   }
   if(path==='/api/mailing/automation-preview'&&request.method==='GET'){
     const kind=new URL(request.url).searchParams.get('kind');
-    if(!['welcome','registration','unsubscribe'].includes(kind))throw failure('Modèle inconnu.');
-    return json(renderAutomationPreview(kind));
+    if(!['welcome','opt_in','registration','unsubscribe'].includes(kind))throw failure('Modèle inconnu.');
+    const posts=['welcome','registration'].includes(kind)
+      ? await fetchPublishedContent(fetchImpl).catch(()=>[]) : [];
+    return json(renderAutomationPreview(kind,posts));
   }
   if(path==='/api/mailing/registrations.csv'&&request.method==='GET'){
     if(role!=='owner')throw failure('L’export est réservé au propriétaire du Studio.',403);
@@ -404,18 +432,27 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     }catch(error){
       recipients={people:null,registeredCount:null,problem:error.status===400?error.message:'Le Studio n’a pas pu vérifier les destinataires.'};
     }
-    const {post,email,intro,kind}=draft;
+    const {post,email,intro,kind,delivery}=draft;
+    const now=Date.now(),plan=deliveryPlan(delivery,recipients.people?.length??0,now);
     const name=kind==='event_registrants'?`Inscrits · ${post.title}`
       :kind==='newsletter_unregistered'?`La Newsletter · hors inscrits à « ${post.title} »`:'La Newsletter';
     return json({
-      post,email,intro,
+      post,email,intro,delivery:{...delivery,batches:plan},
       audience:{kind,name,count:recipients.people?.length??null,registeredCount:recipients.registeredCount,
-        excludedCount:recipients.excluded?.length??null,problem:audienceProblem(draft,recipients)},
-      contentHash:await mailingHash(draft,recipients.people),
+        excludedCount:recipients.excluded?.length??null,problem:audienceProblem(draft,recipients,plan,now)},
+      contentHash:await mailingHash(draft,recipients.people,plan),
     });
   }
   if(path==='/api/mailing/jobs'&&request.method==='GET'){
-    const rows=await db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 20').bind(workspaceUserId).all();
+    const rows=await db.prepare(`SELECT state_json FROM studio_mailing_jobs
+      WHERE user_id = ? AND (
+        id IN (SELECT id FROM studio_mailing_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 20)
+        OR EXISTS (
+          SELECT 1 FROM json_each(state_json, '$.batches') AS batch
+          WHERE json_extract(batch.value, '$.status') IN ('queued', 'scheduled')
+            AND json_extract(batch.value, '$.scheduledAt') > ?
+        )
+      ) ORDER BY created_at DESC`).bind(workspaceUserId,workspaceUserId,new Date().toISOString()).all();
     return json({jobs:(rows.results||[]).map(row=>JSON.parse(row.state_json))});
   }
   if(path==='/api/mailing/send'&&request.method==='POST'){
@@ -429,16 +466,17 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     const draft=await resolvedEmail(input,fetchImpl);
     const {post,email,purpose,kind}=draft;
     const eventNotice=kind==='event_registrants';
-    const immediate=kind==='newsletter_unregistered';
+    const immediate=draft.delivery.mode==='now';
 
     const account=await expectedAccount(key,fetchImpl);
     const plan=freeCampaignPlan(account);
     if(!plan)throw failure('Le forfait Free Brevo a changé. Vérifiez-le avant l’envoi.',409);
     if(quotaExhausted(plan))throw failure('Le quota quotidien Brevo est atteint. Réessayez après son renouvellement.',409);
     const recipients=await mailingAudience(draft,input,{db,workspaceUserId,connectionKey:()=>key,fetchImpl,listWordPressRegistrations});
-    const contentHash=await mailingHash(draft,recipients.people);
+    const timestamp=Date.now(),delivery=deliveryPlan(draft.delivery,recipients.people?.length??0,timestamp);
+    const contentHash=await mailingHash(draft,recipients.people,delivery);
     if(recipients.people&&contentHash!==input.contentHash)throw failure('La publication, l’e-mail ou les destinataires ont changé. Recommencez la prévisualisation.',409);
-    const problem=audienceProblem(draft,recipients);
+    const problem=audienceProblem(draft,recipients,delivery,timestamp);
     if(problem)throw failure(problem,409);
     const {people}=recipients;
     const credits=Number(plan.credits);
@@ -449,25 +487,26 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     if(!sender)throw failure('Authentifiez heritage-libanais.fr et activez une adresse expéditrice sur ce domaine avant un envoi public.',409);
     const replyTo=typeof env.BREVO_REPLY_TO==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.BREVO_REPLY_TO)?env.BREVO_REPLY_TO:sender.email;
     const batches=[];for(let i=0;i<people.length;i+=DAY_CAP)batches.push(people.slice(i,i+DAY_CAP));
-    const now=new Date().toISOString(),job={id:crypto.randomUUID(),postId:post.id,title:post.title,type:post.type,purpose,audience:kind,contentHash,actorUserId:user.userId,createdAt:now,status:'preparing',batches:[],error:null};
+    const now=new Date(timestamp).toISOString(),job={id:crypto.randomUUID(),postId:post.id,title:post.title,type:post.type,purpose,subject:email.subject,audience:kind,delivery:draft.delivery.mode,contentHash,actorUserId:user.userId,createdAt:now,status:'preparing',batches:[],error:null};
     await db.prepare('INSERT OR IGNORE INTO studio_mailing_jobs (id,user_id,request_id,content_hash,state_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').bind(job.id,workspaceUserId,input.requestId,contentHash,JSON.stringify(job),now,now).run();
     const existing=await db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE request_id = ? AND user_id = ?').bind(input.requestId,workspaceUserId).first();
     if(!existing)throw failure('Une demande d’envoi existe déjà avec cette référence.',409);
     if(JSON.parse(existing.state_json).id!==job.id)return json({job:JSON.parse(existing.state_json)});
     try{
       for(let i=0;i<batches.length;i++){
-        const scheduledAt=immediate?null:nextParisMorning(i+1,new Date(now));
+        const {scheduledAt}=delivery[i];
         const recipients=batches[i];
         if(eventNotice){
           const part={count:recipients.length,scheduledAt,status:'preparing',batchId:crypto.randomUUID()};
           job.batches.push(part);
           await saveJob(db,job);
           const result=await brevo(key,'/smtp/email',{method:'POST',body:{
-            sender:{email:sender.email,name:'Héritage Libanais'},replyTo:{email:replyTo},subject:email.subject,htmlContent:email.html,
-            scheduledAt,batchId:part.batchId,messageVersions:recipients.map(({email})=>({to:[{email}]})),
+            sender:{email:sender.email,name:'Héritage Libanais'},replyTo:{email:replyTo},subject:email.subject,htmlContent:email.html,textContent:email.textContent,
+            ...(scheduledAt?{scheduledAt,batchId:part.batchId}:{}),messageVersions:recipients.map(({email})=>({to:[{email}]})),
           },fetchImpl});
           if(result?.messageIds?.length!==recipients.length)throw failure('Brevo n’a pas confirmé la programmation de tous les e-mails.',502);
-          part.status='scheduled';
+          part.status=immediate?'submitted':'scheduled';
+          if(immediate)part.submittedAt=new Date().toISOString();
           await saveJob(db,job);
           continue;
         }
@@ -484,11 +523,12 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
           await verifyListMembers(key,list.id,new Set(people.map(person=>person.id)),fetchImpl);
           const latestDraft=await resolvedEmail(input,fetchImpl);
           const latest=await mailingAudience(latestDraft,input,{db,workspaceUserId,connectionKey:()=>key,fetchImpl,listWordPressRegistrations});
-          if(audienceProblem(latestDraft,latest)||await mailingHash(latestDraft,latest.people)!==contentHash){
+          const checkedAt=Date.now(),latestPlan=deliveryPlan(latestDraft.delivery,latest.people?.length??0,checkedAt);
+          if(audienceProblem(latestDraft,latest,latestPlan,checkedAt)||await mailingHash(latestDraft,latest.people,latestPlan)!==contentHash){
             throw failure('La publication, l’e-mail ou les destinataires ont changé. Recommencez la prévisualisation.',409);
           }
           await brevo(key,`/emailCampaigns/${campaign.id}/sendNow`,{method:'POST',fetchImpl});
-          part.status='submitted';await saveJob(db,job);
+          part.status='submitted';part.submittedAt=new Date().toISOString();await saveJob(db,job);
           continue;
         }
         let detail=await brevo(key,`/emailCampaigns/${campaign.id}?excludeHtmlContent=true`,{fetchImpl});
