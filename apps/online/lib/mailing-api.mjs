@@ -234,7 +234,7 @@ async function resolvedEmail(input,fetchImpl){
   const defaultIntro=(isEvent && purpose==='invitation' ? post.intro : '') || (isEvent ? model.intro : post.intro || 'Découvrez notre nouveau récit sur le site d’Héritage Libanais.');
   const intro=input.intro?.trim()||defaultIntro;
   const common={title:post.title,intro,url:post.url,imageUrl:post.imageUrl,imageAlt:post.imageAlt,subject:input.subject?.trim(),previewText:input.previewText?.trim()};
-  const email=isEvent?renderEventEmail({...common,date:post.date,past:post.past,venue:post.venue,registrationUrl:post.registrationUrl,purpose}):renderStoryEmail(common);
+  const email=isEvent?renderEventEmail({...common,date:post.date,past:post.past,venue:post.venue,registrationUrl:post.registrationUrl,pictogram:post.pictogram,purpose}):renderStoryEmail(common);
   return {post,email,purpose,intro,kind};
 }
 
