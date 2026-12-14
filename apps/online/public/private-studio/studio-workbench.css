@@ -75,23 +75,21 @@
   margin: 0;
   font: 600 clamp(23px, 4vw, 30px)/1.12 var(--display);
 }
-.mailing-flow-next {
+.mailing-flow-heading {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
-  margin-block: 14px;
-  padding: clamp(12px, 3vw, 20px);
-  border-left: 3px solid #347652;
-  background: #edf2eb;
+  gap: 8px 14px;
 }
+.mailing-flow-heading .hint { margin: 6px 0 0; }
+.mailing-flow-next { margin-block: 14px; }
 .mailing-flow-next:empty { display: none; }
-.mailing-flow-next strong { font-size: 17px; }
-.mailing-flow-next p {
-  margin: 5px 0 0;
-  color: #435b4c;
-  font-size: 13px;
+.mailing-flow-empty {
+  margin: 0;
+  padding: 14px;
+  background: #edf2eb;
+  font-size: 14px;
 }
 .mailing-flow-history summary {
   width: fit-content;
@@ -102,7 +100,6 @@
   font-weight: 700;
 }
 .mailing-flow-tools {
-  margin-top: 8px;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -127,13 +124,26 @@
 }
 .mailing-flow-steps li {
   display: grid;
-  grid-template-columns: 90px minmax(0, 1fr) max-content 130px;
+  grid-template-columns: 90px minmax(0, 1fr) max-content 160px;
   align-items: center;
   gap: 8px 12px;
   min-height: 58px;
   padding: 6px 10px;
   border-bottom: 1px solid #e2e8df;
 }
+.mailing-flow-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.mailing-flow-actions .mailing-flow-link {
+  border-color: transparent;
+  background: transparent;
+  color: #435b4c;
+}
+.mailing-flow-actions .mailing-flow-link:hover { text-decoration: underline; }
 .mailing-flow-steps li[data-status="ready"] {
   background: #f0f5ec;
   box-shadow: inset 3px 0 #347652;
@@ -203,5 +213,5 @@
   .mailing-flow-date:empty { display: none; }
   .mailing-flow-copy { grid-row: 1; grid-column: 1 / -1; }
   .mailing-flow-state { grid-row: 2; grid-column: 2; justify-self: end; }
-  .mailing-flow-steps .button { grid-row: 3; grid-column: 2; }
+  .mailing-flow-actions { grid-row: 3; grid-column: 1 / -1; }
 }

@@ -86,3 +86,11 @@ export const mailingFlowSettings=sqliteTable('studio_mailing_flow_settings',{
   rulesJson:text('rules_json').notNull(),
   revision:integer('revision').notNull(),
 });
+
+export const mailingFlowCancellations=sqliteTable('studio_mailing_flow_cancellations',{
+  workspaceId:text('workspace_id').notNull(),
+  postId:integer('post_id').notNull(),
+  stepId:text('step_id').notNull(),
+  updatedAt:text('updated_at').notNull(),
+  actorUserId:text('actor_user_id').notNull(),
+},table=>[primaryKey({columns:[table.workspaceId,table.postId,table.stepId]})]);

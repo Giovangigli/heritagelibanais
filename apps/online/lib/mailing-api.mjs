@@ -323,13 +323,21 @@ async function flowSettings(db,workspaceId){
 }
 
 async function currentFlow(db,workspaceId,post,ownJobId){
-  const [settings,rows]=await Promise.all([
+  const [settings,rows,cancellations]=await Promise.all([
     flowSettings(db,workspaceId),
     db.prepare("SELECT state_json FROM studio_mailing_jobs WHERE user_id = ? AND json_extract(state_json, '$.postId') = ? ORDER BY created_at DESC")
       .bind(workspaceId,post.id).all(),
+    db.prepare('SELECT step_id FROM studio_mailing_flow_cancellations WHERE workspace_id = ? AND post_id = ?')
+      .bind(workspaceId,post.id).all(),
   ]);
   const jobs=rows.results.map(row=>JSON.parse(row.state_json)).filter(job=>job.id!==ownJobId&&job.status!=='not_sent');
-  return publicationFlow(post,settings.rules,jobs).map(step=>({...step,revision:settings.revision}));
+  const cancelled=new Set(cancellations.results.map(row=>row.step_id));
+  return publicationFlow(post,settings.rules,jobs).map(step=>{
+    if(cancelled.has(step.id)&&!['review','submitted'].includes(step.status)){
+      return {...step,status:'cancelled',detail:'Retiré du calendrier.',revision:settings.revision};
+    }
+    return {...step,revision:settings.revision};
+  });
 }
 
 async function flowDraft(input,fetchImpl,db,workspaceId,{ownJobId,preview=false}={}){
@@ -338,6 +346,7 @@ async function flowDraft(input,fetchImpl,db,workspaceId,{ownJobId,preview=false}
   const post=(await fetchPublishedContent(fetchImpl,{includePastEvents:true})).find(item=>item.id===input.postId);
   if(!post)throw failure('Cette publication n’est plus disponible.',409);
   const step=(await currentFlow(db,workspaceId,post,ownJobId)).find(({id})=>id===input.flowStep);
+  if(step?.status==='cancelled')throw failure('Cet e-mail a été annulé dans le calendrier.',409);
   if(step?.status!=='ready'&&!(preview&&step?.status==='upcoming'))throw failure('Cette étape n’est plus disponible pour un envoi. Actualisez le calendrier.',409);
   return resolvedEmail(input,fetchImpl,step,post);
 }
@@ -386,6 +395,34 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     const post=(await fetchPublishedContent(fetchImpl,{includePastEvents:true})).find(item=>item.id===postId);
     if(!post)throw failure('Choisissez une publication disponible.',404);
     return json({steps:await currentFlow(db,workspaceUserId,post)});
+  }
+  if(path==='/api/mailing/flow-cancellation'&&request.method==='PUT'){
+    if(!canScheduleMailing)throw failure('Votre compte ne peut pas modifier le calendrier des envois.',403);
+    const input=await bodyJson(request,4096);
+    if(!Number.isSafeInteger(input?.postId)||typeof input?.flowStep!=='string'||typeof input?.cancelled!=='boolean'){
+      throw failure('Choisissez un e-mail du calendrier.');
+    }
+    const post=(await fetchPublishedContent(fetchImpl,{includePastEvents:true})).find(item=>item.id===input.postId);
+    if(!post)throw failure('Cette publication n’est plus disponible.',404);
+    const step=(await currentFlow(db,workspaceUserId,post)).find(({id})=>id===input.flowStep);
+    if(!step||!['ready','upcoming','waiting','cancelled'].includes(step.status)){
+      throw failure('Cet e-mail ne peut plus être modifié dans le calendrier.',409);
+    }
+    if(!input.cancelled){
+      await db.prepare('DELETE FROM studio_mailing_flow_cancellations WHERE workspace_id = ? AND post_id = ? AND step_id = ?')
+        .bind(workspaceUserId,post.id,step.id).run();
+      return json({cancelled:false});
+    }
+    if(step.status==='cancelled')return json({cancelled:true});
+    const requestId='flow:'+await hash([workspaceUserId,post.id,step.id]);
+    const saved=await db.prepare(`
+      INSERT INTO studio_mailing_flow_cancellations (workspace_id,post_id,step_id,updated_at,actor_user_id)
+      SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM studio_mailing_jobs WHERE request_id = ?)
+      ON CONFLICT(workspace_id,post_id,step_id) DO UPDATE SET updated_at=excluded.updated_at,actor_user_id=excluded.actor_user_id
+      RETURNING step_id`
+    ).bind(workspaceUserId,post.id,step.id,new Date().toISOString(),user.userId,requestId).first();
+    if(!saved)throw failure('L’envoi est déjà en cours. Actualisez le calendrier.',409);
+    return json({cancelled:true});
   }
   if(path==='/api/mailing/registration-template'&&request.method==='GET'){
     if(!canManageConnections)throw failure('Le modèle Brevo est réservé à l’administration.',403);
@@ -529,9 +566,18 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     const replyTo=typeof env.BREVO_REPLY_TO==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.BREVO_REPLY_TO)?env.BREVO_REPLY_TO:sender.email;
     const batches=[];for(let i=0;i<people.length;i+=DAY_CAP)batches.push(people.slice(i,i+DAY_CAP));
     const now=new Date().toISOString(),job={id:crypto.randomUUID(),postId:post.id,title:post.title,type:post.type,purpose,audience:kind,contentHash,actorUserId:user.userId,createdAt:now,...(draft.flow?{flowStep:draft.flow.id,eventAt:draft.flow.eventAt}:{}),status:'preparing',batches:[],error:null};
-    await db.prepare('INSERT OR IGNORE INTO studio_mailing_jobs (id,user_id,request_id,content_hash,state_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').bind(job.id,workspaceUserId,requestId,contentHash,JSON.stringify(job),now,now).run();
+    const reserved=await db.prepare(`
+      INSERT OR IGNORE INTO studio_mailing_jobs (id,user_id,request_id,content_hash,state_json,created_at,updated_at)
+      SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (
+        SELECT 1 FROM studio_mailing_flow_cancellations WHERE workspace_id = ? AND post_id = ? AND step_id = ?
+      ) RETURNING id`
+    ).bind(job.id,workspaceUserId,requestId,contentHash,JSON.stringify(job),now,now,
+      workspaceUserId,post.id,draft.flow?.id??null).first();
     const existing=await db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE request_id = ? AND user_id = ?').bind(requestId,workspaceUserId).first();
-    if(!existing)throw failure('Une demande d’envoi existe déjà avec cette référence.',409);
+    if(!existing){
+      if(draft.flow&&!reserved)throw failure('Cet e-mail a été annulé dans le calendrier.',409);
+      throw failure('Une demande d’envoi existe déjà avec cette référence.',409);
+    }
     if(JSON.parse(existing.state_json).id!==job.id)return json({job:JSON.parse(existing.state_json)});
     const verifyImmediateSend=async()=>{
       const latestDraft=await flowDraft(input,fetchImpl,db,workspaceUserId,{ownJobId:job.id});

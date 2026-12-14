@@ -33,7 +33,7 @@ function call(route,{actor=editor,access=editorAccess,env={},db=blockedDb,fetchI
 }
 function database(){
   const sql=new DatabaseSync(':memory:');
-  for(const file of ['0000_productive_mister_fear.sql','0001_past_gressill.sql','0003_event_registrations.sql','0005_brevo_event_lists.sql','0006_brevo_event_registrants.sql','0009_mailing_flow_settings.sql']){
+  for(const file of ['0000_productive_mister_fear.sql','0001_past_gressill.sql','0003_event_registrations.sql','0005_brevo_event_lists.sql','0006_brevo_event_registrants.sql','0009_mailing_flow_settings.sql','0010_mailing_flow_cancellations.sql']){
     sql.exec(readFileSync(new URL('../drizzle/'+file,import.meta.url),'utf8'));
   }
   const db={prepare(query){
@@ -484,8 +484,19 @@ test('the flow checks the day, fresh audience and one Brevo submission per stage
   const unchecked=await prepare({flowStep:'event_announcement'});
   assert.match(unchecked.audience.problem,/inscriptions sont ouvertes/);
   const announcementPreview=await prepare(announcement);
+  const changeCancellation=(input,cancelled)=>json('flow-cancellation','PUT',{postId:28,...input,cancelled});
+  await assert.rejects(call('flow-cancellation',{method:'PUT',access:{...editorAccess,canScheduleMailing:false}}),{status:403});
+  assert.deepEqual(await changeCancellation(announcement,true),{cancelled:true});
+  assert.deepEqual(await changeCancellation(announcement,true),{cancelled:true});
+  const cancelled=await json('flow?postId=28','GET');
+  assert.equal(cancelled.steps.find(step=>step.id===announcement.flowStep).status,'cancelled');
+  await assert.rejects(prepare(announcement),{status:409});
+  await assert.rejects(send(announcement,announcementPreview),{status:409});
+  assert.equal(brevo.sent.length,0);
+  assert.deepEqual(await changeCancellation(announcement,false),{cancelled:false});
   const first=await send(announcement,announcementPreview);
   assert.equal(first.job.status,'submitted');
+  await assert.rejects(changeCancellation(announcement,true),{status:409});
   assert.equal((await send(announcement,announcementPreview)).job.id,first.job.id);
   const relay={flowStep:'first_follow_up',registrationsOpen:true};
   assert.match((await prepare(relay)).audience.problem,/jour indiqué/);
