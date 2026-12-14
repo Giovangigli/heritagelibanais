@@ -1631,14 +1631,62 @@ function selectFlowStep(step) {
   $('mailing-flow-open').checked=false;
   $('mailing-flow-open-field').hidden=!step?.registrationsOpen;
   $('mailing-flow-clear').hidden=!step;
+  const selection=$('mailing-flow-selection');
+  if(selection)selection.hidden=!step;
   $('mailing-flow-selected').hidden=!step;
-  $('mailing-flow-selected').textContent=step?`Étape sélectionnée · ${flowLabel(step.id)}`:'';
+  $('mailing-flow-selected').textContent=step?`En préparation · ${flowLabel(step.id)}`:'';
+  for(const button of $('mailing-flow-steps').querySelectorAll('[data-flow-step]')){
+    button.setAttribute('aria-pressed',String(button.dataset.flowStep===step?.id));
+  }
   selectMailingPost(step?.purpose,undefined,step?.audience);
   if(step&&mailingUsesExternal()){
     $('mailing-external-complete').checked=false;
     saveExternalRegistrations();
     scheduleMailingPreview();
   }
+}
+function mailingFlowRow(step) {
+  const row=document.createElement('li');
+  row.dataset.status=step.status;
+
+  const when=document.createElement(step.date?'time':'span');
+  when.className='mailing-flow-date';
+  if(step.date){
+    when.dateTime=step.date;
+    const date=new Date(step.date+'T12:00:00Z');
+    when.textContent=date.toLocaleDateString('fr-FR',{month:'short',day:'numeric',timeZone:'Europe/Paris'});
+    when.setAttribute('aria-label',date.toLocaleDateString('fr-FR',{dateStyle:'long',timeZone:'Europe/Paris'}));
+  }else if(step.id==='registration'){
+    when.textContent='À l’inscription';
+  }
+
+  const copy=document.createElement('div');
+  copy.className='mailing-flow-copy';
+  const name=document.createElement('strong');
+  name.textContent=flowLabel(step.id);
+  copy.append(name);
+  if(['skipped','waiting','review'].includes(step.status)){
+    const reason=document.createElement('p');
+    reason.textContent=step.detail;
+    copy.append(reason);
+  }
+
+  const state=document.createElement('span');
+  state.className='mailing-flow-state';
+  state.textContent=flowStatuses[step.status];
+  row.append(when,copy,state);
+  if(canPrepareFlow(step)){
+    const button=document.createElement('button');
+    button.type='button';
+    button.className=step.status==='ready'?'button primary':'button secondary';
+    button.textContent='Préparer';
+    button.dataset.flowStep=step.id;
+    button.setAttribute('aria-label','Préparer · '+flowLabel(step.id));
+    button.setAttribute('aria-pressed',String(selectedFlowStep?.id===step.id));
+    button.addEventListener('click',()=>selectFlowStep(step));
+    row.append(button);
+  }
+  return row;
 }
 async function loadPublicationFlow() {
   if(!$('mailing-flow-section'))return;
@@ -1652,24 +1700,28 @@ async function loadPublicationFlow() {
   try {
     const {steps}=await mailingJson('/api/mailing/flow?postId='+post.id,{signal:AbortSignal.timeout(12000)});
     if(request!==mailingFlowRequest)return;
-    for(const step of steps){
-      const row=document.createElement('li');
-      const title=document.createElement('strong');
-      title.textContent=flowLabel(step.id);
-      const detail=document.createElement('span');
-      const day=step.date?new Date(step.date+'T12:00:00Z').toLocaleDateString('fr-FR',{dateStyle:'long',timeZone:'Europe/Paris'}):null;
-      detail.textContent=[day,flowStatuses[step.status],step.detail].filter(Boolean).join(' · ');
-      row.append(title,detail);
-      if(canPrepareFlow(step)){
-        const button=document.createElement('button');
-        button.type='button';
-        button.className='button secondary';
-        button.textContent='Préparer';
-        button.setAttribute('aria-label','Préparer · '+flowLabel(step.id));
-        button.addEventListener('click',()=>selectFlowStep(step));
-        row.append(button);
+    const catalogue=$('mailing-flow-steps');
+    const groups=[
+      {label:'La Newsletter',steps:steps.filter(step=>step.audience?.startsWith('newsletter'))},
+      {label:'Inscrits à l’événement',steps:steps.filter(step=>step.audience==='event_registrants'||step.id==='registration')},
+    ];
+    for(const group of groups){
+      const active=group.steps.filter(step=>step.status!=='disabled');
+      const disabled=group.steps.filter(step=>step.status==='disabled');
+      if(!group.steps.length)continue;
+      const title=document.createElement('h5');
+      title.className='mailing-flow-group';
+      title.textContent=group.label;
+      const list=document.createElement('ul');
+      list.className='mailing-flow-steps';
+      for(const step of active)list.append(mailingFlowRow(step));
+      catalogue.append(title,list);
+      if(disabled.length){
+        const note=document.createElement('p');
+        note.className='mailing-flow-disabled';
+        note.textContent='Désactivés · '+disabled.map(step=>flowLabel(step.id)).join(' et ');
+        catalogue.append(note);
       }
-      $('mailing-flow-steps').append(row);
     }
     if(selectedFlowStep && !steps.some(step=>step.id===selectedFlowStep.id&&canPrepareFlow(step))){
       selectFlowStep(null);
@@ -1700,6 +1752,12 @@ $('mailing-flow-form')?.addEventListener('submit',async event=>{
     if(error.status===409)await loadFlowSettings();
     status.textContent=error.message;
   } finally {button.disabled=false;}
+});
+$('mailing-flow-edit')?.addEventListener('click',()=>{
+  const settings=$('mailing-flow-settings');
+  settings.open=true;
+  settings.scrollIntoView({block:'start'});
+  settings.querySelector('summary').focus({preventScroll:true});
 });
 $('mailing-flow-refresh')?.addEventListener('click',loadPublicationFlow);
 $('mailing-flow-clear')?.addEventListener('click',()=>selectFlowStep(null));
