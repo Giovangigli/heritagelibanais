@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { STORY_EDITORIAL_INSTRUCTION } from '../../public/private-studio/composition-v2.mjs';
+import { STORY_EDITORIAL_INSTRUCTION } from '../../../public/private-studio/composition-v2.mjs';
 
 async function readPrompt(response: Response) {
   const result: unknown = await response.json();

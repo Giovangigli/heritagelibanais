@@ -3,7 +3,6 @@ import {env} from 'cloudflare:workers';
 import {requireChatGPTUser} from '../chatgpt-auth';
 import {resolveStudioAccess} from '../../lib/studio-access.mjs';
 import ConnectionForm from './connection-form';
-import StoryPromptForm from './story-prompt-form';
 import WordPressConnectionForm from './wordpress-connection-form';
 export const dynamic='force-dynamic';
 export default async function Setup(){
@@ -14,11 +13,6 @@ export default async function Setup(){
     <Image src="/dist/assets/signature-clair.svg" alt="Héritage Libanais" width={180} height={164} unoptimized/>
     <p className="eyebrow">STUDIO PRIVÉ</p>
     <h1>Réglages du Studio</h1>
-    {access?.canManageConnections && <section aria-labelledby="story-settings">
-      <h2 id="story-settings">Création des récits</h2>
-      <p>Le modèle et les règles de composition se règlent dans le workflow n8n. <a href="https://giovangigli.app.n8n.cloud/" target="_blank" rel="noopener noreferrer">Ouvrir n8n</a></p>
-      <StoryPromptForm/>
-    </section>}
     <h2>WordPress</h2>
     {access?.canManageConnections
       ? <WordPressConnectionForm/>
@@ -29,6 +23,8 @@ export default async function Setup(){
       : hostingManaged
         ? <p>Le jeton n8n est géré dans les réglages de l’hébergement.</p>
         : <><p>Enregistrez le jeton du workflow n8n de production. Le Studio le conserve chiffré côté serveur.</p><ConnectionForm/></>}
+    {access?.canManageConnections && <p>Le modèle et le prompt système se règlent dans le workflow n8n. <a href="https://giovangigli.app.n8n.cloud/" target="_blank" rel="noopener noreferrer">Ouvrir n8n</a></p>}
+    {access?.canManageConnections && <p><a href="/setup/editorial">Réglages éditoriaux</a></p>}
     <a href="/private-studio/studio.html">Revenir au Studio</a>
   </main>;
 }
