@@ -227,14 +227,12 @@ function resetDossier() {
     mediaUrls: new Map(mediaUrls), rightsUrls: new Map(rightsUrls),
     selectedVersion, slideIndex,
     confirmed: $('final-confirmation').checked,
-    mailAfterPublish: $('mail-after-publish').checked,
   };
   session.invalidate();
   state = {...emptyState(contentType(state.dossier)),otherDossier:state.otherDossier}; media = []; selectedVersion = 0; slideIndex = 0;
   mediaFiles.clear(); mediaPreviews.clear(); mediaUrls.clear(); rightsUrls.clear();
   form.reset();
   $('final-confirmation').checked = false;
-  $('mail-after-publish').checked = false;
   feedback('', false, 'compose-feedback');
   updateStoryPreview('');
   $('dossier-details').open = false;
@@ -254,8 +252,6 @@ function undoReset() {
   setForm(); updateGaps(); render(); syncGenerationControls();
   slideIndex = previous.slideIndex; if (state.proposals.length) renderSlide();
   $('final-confirmation').checked = previous.confirmed;
-  $('mail-after-publish').checked = previous.mailAfterPublish;
-  renderPublicationAction();
   $('reset-notice').hidden = true;
   feedback('Dossier précédent restauré avec ses images et ses versions.');
 }
@@ -281,7 +277,6 @@ function openEditorialWorkspace(type) {
     slideIndex = 0;
     form.reset();
     $('final-confirmation').checked = false;
-    $('mail-after-publish').checked = false;
     feedback('');
     feedback('', false, 'compose-feedback');
     setForm(); updateGaps({save:false}); render(); syncGenerationControls();
@@ -762,14 +757,8 @@ function updateProposalGaps(entry) {
   note.hidden = !note.textContent;
   const blocked = invalidRetouch || versionGaps.length > 0 || missingPhotos || outdated;
   $('validate').disabled = publishing || Boolean(session.active) || blocked;
-  renderPublicationAction();
-}
-function renderPublicationAction() {
-  const update = state.draft?.wordpressStatus === 'publish';
-  const email = $('mail-after-publish').checked;
-  $('mail-after-publish-help').hidden = !email;
-  const action = update ? 'Mettre à jour' : 'Publier';
-  $('validate').textContent = email ? action + ' et préparer l’e-mail' : action + ' sur le site';
+  $('validate').textContent = state.draft?.wordpressStatus === 'publish'
+    ? 'Mettre à jour sur le site' : 'Publier sur le site';
 }
 function readOutput() {
   return pendingRevision()?.output ?? canonicalOutput();
@@ -807,7 +796,6 @@ function renderPublicationControls(entry) {
   $('validation-panel').hidden = !pending && !ready;
   $('draft-panel').hidden = pending || !state.draft;
   $('publication-panel').hidden = $('validation-panel').hidden && $('draft-panel').hidden;
-  renderPublicationAction();
   return pending;
 }
 function renderVersionFeedback() {
@@ -1428,14 +1416,11 @@ $('discard-revision').addEventListener('click', () => {
 $('cancel-generation').addEventListener('click',()=>cancelGeneration());
 $('reset-dossier').addEventListener('click', resetDossier);
 $('undo-reset').addEventListener('click', undoReset);
-$('mail-after-publish').addEventListener('change', renderPublicationAction);
 $('validate').addEventListener('click', async () => {
   if (!$('final-confirmation').checked) return feedback('Confirmez la relecture du texte et des visuels.', true);
   if (publishing || $('validate').disabled || $('validation-panel').hidden) return;
   if (cloudConflict) return showSessionConflict(true);
   const preview = structuredClone(publicationPreview());
-  const prepareEmail = $('mail-after-publish').checked;
-  let publishedPostId;
   publishing = true;
   $('studio-workspace').inert = true;
   const button=$('validate');button.disabled=true;const updating=state.draft?.wordpressStatus==='publish';
@@ -1454,7 +1439,6 @@ $('validate').addEventListener('click', async () => {
     state=result.state;
     selectedVersion = state.draft.version;
     $('final-confirmation').checked = false;
-    $('mail-after-publish').checked = false;
     cloudPending=false;
     localStorage.setItem(storageKey,JSON.stringify(state));
     if (result.revision===null) {
@@ -1468,24 +1452,13 @@ $('validate').addEventListener('click', async () => {
     render();
     void refreshPublicationList();
     feedback(updating ? 'Publication mise à jour.' : 'Publié sur le site.');
-    if (prepareEmail && state.draft.wordpressStatus === 'publish') publishedPostId = state.draft.wordpressPostId;
-    else focusStep('validation-title');
+    focusStep('validation-title');
   } catch(error) { feedback(error.message,true); }
   finally {
     publishing = false;
     $('studio-workspace').inert = false;
     if (currentProposal()) updateProposalGaps({ ...currentProposal(), output: readOutput() });
     if (cloudPending) void saveCloudSession();
-  }
-  if (publishedPostId) {
-    mailingTarget = String(publishedPostId);
-    $('mailing-post').value = '';
-    selectFlowStep(null);
-    void loadPublicationFlow();
-    mailingLoaded = true;
-    mailingTab('mailing');
-    focusStep('mailing-title');
-    void mailingRefresh();
   }
 });
 $('wordpress-connect').addEventListener('click',async()=>{
@@ -1518,7 +1491,6 @@ $('wordpress-trash').addEventListener('click',()=>{if(state.draft?.wordpressPost
 $('publications-refresh').addEventListener('click',refreshPublicationList);
 $('archive').addEventListener('click', () => act(() => archive(state), 'Dossier archivé localement.'));
 let mailingLoaded=false;
-let mailingTarget='';
 let mailingPosts=[];
 let mailingPreview=null;
 let mailingCanSend=false;
@@ -1885,17 +1857,15 @@ async function refreshMailingConnection(){
   }
 }
 async function mailingRefresh(){
-  const postId=mailingTarget;
   const request=++mailingCatalogueRequest;
   $('mailing-post-note').textContent='Lecture des publications…';
   const select=$('mailing-post');
-  if(postId)select.disabled=true;
   void refreshMailingConnection();
   try {
     const result=await mailingJson('/api/mailing/content?includePastEvents=1',{cache:'no-store',signal:AbortSignal.timeout(12000)});
     if(request!==mailingCatalogueRequest)return;
     mailingPosts=result.posts||[];
-    const preferred=postId||selectedMailing.postId||'';
+    const preferred=selectedMailing.postId||'';
     select.replaceChildren(new Option('Choisir une publication',''));
     const groups=[
       ['Événements à venir',post=>post.type==='evenement'&&!post.past],
@@ -1909,16 +1879,12 @@ async function mailingRefresh(){
       if(group.children.length)select.append(group);
     }
     select.value=mailingPosts.some(post=>String(post.id)===preferred)?preferred:'';
-    if(postId&&select.value)mailingTarget='';
     if(selectedFlowStep)selectFlowStep(null);
     void loadPublicationFlow();
-    selectMailingPost(postId?undefined:selectedMailing.purpose,postId?undefined:selectedMailing.audience);
-    if(postId&&!select.value)$('mailing-post-note').textContent='La publication vient d’être mise en ligne. Actualisez la liste pour l’afficher.';
-    else if(!mailingPosts.length)$('mailing-post-note').textContent='Aucune publication disponible pour un envoi.';
+    selectMailingPost(selectedMailing.purpose,selectedMailing.audience);
+    if(!mailingPosts.length)$('mailing-post-note').textContent='Aucune publication disponible pour un envoi.';
   }catch(error){
     if(request===mailingCatalogueRequest)$('mailing-post-note').textContent=error.message;
-  }finally{
-    if(request===mailingCatalogueRequest)select.disabled=false;
   }
 }
 function mailingShowJob(job){
@@ -2089,7 +2055,6 @@ $('mailing-recheck').addEventListener('click',async()=>{
   if(mailingPost())scheduleMailingPreview();
 });
 $('mailing-post').addEventListener('change',()=>{
-  mailingTarget='';
   selectFlowStep(null);
   void loadPublicationFlow();
 });
