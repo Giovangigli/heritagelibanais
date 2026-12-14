@@ -80,3 +80,9 @@ export const instagramJobs = sqliteTable('studio_instagram_jobs', {
   createdAt:text('created_at').notNull(),
   updatedAt:text('updated_at').notNull(),
 },table=>[uniqueIndex('studio_instagram_jobs_user_post').on(table.userId,table.postId)]);
+
+export const mailingFlowSettings=sqliteTable('studio_mailing_flow_settings',{
+  workspaceId:text('workspace_id').primaryKey(),
+  rulesJson:text('rules_json').notNull(),
+  revision:integer('revision').notNull(),
+});

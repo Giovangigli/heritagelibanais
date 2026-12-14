@@ -1,6 +1,7 @@
+import {DEFAULT_FLOW_RULES,FLOW_FIELDS,publicationFlow,validateFlowRules} from './mailing-flows.mjs';
 import {listEventRegistrations} from './event-registrations.mjs';
 import {fetchPublishedContent} from './mailing-content.mjs';
-import {renderStoryEmail,renderEventEmail,renderAutomationPreview,EVENT_MAILS} from './brevo-email.mjs';
+import {renderStoryEmail,renderEventEmail,renderAutomationPreview,renderRegistrationTemplate,EVENT_MAILS} from './brevo-email.mjs';
 
 const BREVO='https://api.brevo.com/v3';
 const ORGANIZATION='6ae79b0ecddd8ac19c05da12';
@@ -213,29 +214,35 @@ export function nextParisMorning(daysFromToday,now=new Date()){
   const rough=new Date(Date.UTC(get('year'),get('month')-1,get('day')+daysFromToday,10));
   return new Date(rough.getTime()-offsetForParis(rough)*60000).toISOString();
 }
-async function resolvedEmail(input,fetchImpl){
+async function resolvedEmail(input,fetchImpl,flow,publication){
   if(!Number.isSafeInteger(input?.postId))throw failure('Choisissez une publication.');
   if(input.intro!==undefined&&(typeof input.intro!=='string'||input.intro.trim().length<20||input.intro.length>1200))throw failure('L’introduction doit contenir de 20 à 1 200 caractères.');
   if(input.subject!==undefined&&(typeof input.subject!=='string'||input.subject.trim().length<5||input.subject.length>160))throw failure('L’objet doit contenir de 5 à 160 caractères.');
   if(input.previewText!==undefined&&(typeof input.previewText!=='string'||input.previewText.trim().length<5||input.previewText.length>220))throw failure('Le texte d’aperçu doit contenir de 5 à 220 caractères.');
-  const post=(await fetchPublishedContent(fetchImpl,{includePastEvents:true})).find(item=>item.id===input.postId);
+  const post=publication??(await fetchPublishedContent(fetchImpl,{includePastEvents:true})).find(item=>item.id===input.postId);
   if(!post)throw failure('Cette publication n’est pas disponible pour un envoi.');
-  const purpose=input.purpose||'announcement';
+  const purpose=flow?.purpose??(input.purpose||'announcement');
   const isEvent=post.type==='evenement';
   if(typeof purpose!=='string'||!Object.hasOwn(EVENT_MAILS,purpose)||(!isEvent&&purpose!=='announcement'))throw failure('Ce modèle est réservé aux événements.');
   if(post.past&&purpose!=='thanks')throw failure('Seul le remerciement est disponible pour un événement passé.');
   const model=EVENT_MAILS[purpose];
-  const kind=input.audience??(isEvent?model.audience:'newsletter');
+  const kind=flow?.audience??input.audience??(isEvent?model.audience:'newsletter');
+  if(purpose==='rescheduled'&&!flow)throw failure('Préparez le changement de date depuis le calendrier.');
   const canNarrow=isEvent&&post.registrationSource!=='none'&&model.audience==='newsletter';
   if(kind!==(isEvent?model.audience:'newsletter')&&!(canNarrow&&kind==='newsletter_unregistered')){
     throw failure('Ces destinataires sont incompatibles avec le modèle choisi.');
   }
   if(kind!=='newsletter'&&post.registrationSource==='none')throw failure('Cet événement ne propose pas d’inscription.');
-  const defaultIntro=(isEvent && purpose==='invitation' ? post.intro : '') || (isEvent ? model.intro : post.intro || 'Découvrez notre nouveau récit sur le site d’Héritage Libanais.');
+  const flowIntro={
+    last_call:'Les inscriptions se terminent bientôt. Retrouvez les horaires, le lieu et les modalités d’inscription sur le site.',
+    preparation:'Retrouvez les informations et les consignes utiles pour préparer votre venue à la rencontre.',
+    last_reminder:'Nous vous attendons demain. Retrouvez ici le lieu, les horaires et les informations pratiques.',
+  }[flow?.id];
+  const defaultIntro=flowIntro || (isEvent && purpose==='invitation' ? post.intro : '') || (isEvent ? model.intro : post.intro || 'Découvrez notre nouveau récit sur le site d’Héritage Libanais.');
   const intro=input.intro?.trim()||defaultIntro;
   const common={title:post.title,intro,url:post.url,imageUrl:post.imageUrl,imageAlt:post.imageAlt,subject:input.subject?.trim(),previewText:input.previewText?.trim()};
   const email=isEvent?renderEventEmail({...common,date:post.date,past:post.past,venue:post.venue,registrationUrl:post.registrationUrl,pictogram:post.pictogram,purpose}):renderStoryEmail(common);
-  return {post,email,purpose,intro,kind};
+  return {post,email,purpose,intro,kind,flow};
 }
 
 async function registrationPage(post,afterEmail,{db,workspaceUserId,listWordPressRegistrations}){
@@ -285,9 +292,12 @@ async function mailingAudience({post,kind},input,{db,workspaceUserId,connectionK
   return {people:subscribers.filter(person=>!registered.has(emailKey(person.email))),excluded,registeredCount};
 }
 
-function audienceProblem({post,purpose,kind},{people,problem}){
+function audienceProblem({post,purpose,kind,flow},{people,problem}){
   if(problem)return problem;
   if(!people.length)return kind==='event_registrants'?'Aucune inscription pour cet événement.':'Aucun abonné éligible pour cet envoi.';
+  if(flow){
+    return people.length>DAY_CAP ? `Cette étape est limitée à ${DAY_CAP} destinataires par envoi.` : null;
+  }
   if(kind==='newsletter_unregistered'){
     if(people.length>DAY_CAP)return `Une relance immédiate est limitée à ${DAY_CAP} destinataires.`;
     return Date.parse(post.eventDate)>Date.now()?null:'Cet événement a déjà commencé.';
@@ -299,12 +309,46 @@ function audienceProblem({post,purpose,kind},{people,problem}){
   return null;
 }
 
-function mailingHash({post,email,purpose,kind},people){
-  return hash({postId:post.id,registrationSource:post.registrationSource,email,purpose,kind,recipients:people?.map(person=>kind==='event_registrants'?person.email:[person.id,emailKey(person.email)])??null});
+function mailingHash({post,email,purpose,kind,flow},people){
+  return hash({postId:post.id,registrationSource:post.registrationSource,email,purpose,kind,...(flow?{flow}:{}),recipients:people?.map(person=>kind==='event_registrants'?person.email:[person.id,emailKey(person.email)])??null});
 }
 
 async function hash(value){const bytes=new TextEncoder().encode(JSON.stringify(value));return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');}
 async function saveJob(db,job){await db.prepare('UPDATE studio_mailing_jobs SET state_json = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(job),new Date().toISOString(),job.id).run();}
+
+async function flowSettings(db,workspaceId){
+  const row=await db.prepare('SELECT rules_json,revision FROM studio_mailing_flow_settings WHERE workspace_id = ?')
+    .bind(workspaceId).first();
+  return {rules:row?JSON.parse(row.rules_json):DEFAULT_FLOW_RULES,revision:row?.revision??0};
+}
+
+async function currentFlow(db,workspaceId,post,ownJobId){
+  const [settings,rows]=await Promise.all([
+    flowSettings(db,workspaceId),
+    db.prepare("SELECT state_json FROM studio_mailing_jobs WHERE user_id = ? AND json_extract(state_json, '$.postId') = ? ORDER BY created_at DESC")
+      .bind(workspaceId,post.id).all(),
+  ]);
+  const jobs=rows.results.map(row=>JSON.parse(row.state_json)).filter(job=>job.id!==ownJobId&&job.status!=='not_sent');
+  return publicationFlow(post,settings.rules,jobs).map(step=>({...step,revision:settings.revision}));
+}
+
+async function flowDraft(input,fetchImpl,db,workspaceId,{ownJobId,preview=false}={}){
+  if(input.flowStep===undefined)return resolvedEmail(input,fetchImpl);
+  if(!Number.isSafeInteger(input.postId)||typeof input.flowStep!=='string')throw failure('Choisissez une étape du calendrier.');
+  const post=(await fetchPublishedContent(fetchImpl,{includePastEvents:true})).find(item=>item.id===input.postId);
+  if(!post)throw failure('Cette publication n’est plus disponible.',409);
+  const step=(await currentFlow(db,workspaceId,post,ownJobId)).find(({id})=>id===input.flowStep);
+  if(step?.status!=='ready'&&!(preview&&step?.status==='upcoming'))throw failure('Cette étape n’est plus disponible pour un envoi. Actualisez le calendrier.',409);
+  return resolvedEmail(input,fetchImpl,step,post);
+}
+
+function flowConfirmation(draft,input){
+  if(draft.flow?.status==='upcoming')return 'Cette étape pourra être envoyée le jour indiqué dans le calendrier.';
+  if(draft.flow?.registrationsOpen && input.registrationsOpen!==true) {
+    return 'Confirmez que les inscriptions sont ouvertes et que des places sont disponibles.';
+  }
+  return null;
+}
 
 export async function handleMailingRequest(path,request,env,user,{db,bodyJson,encryptToken,decryptToken,fetchImpl=fetch,listWordPressRegistrations,access={
   role:'personal',workspaceUserId:user.userId,canManageConnections:true,canScheduleMailing:true,
@@ -316,6 +360,40 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
   if(path==='/api/mailing/content'&&request.method==='GET'){
     const includePastEvents=new URL(request.url).searchParams.get('includePastEvents')==='1';
     return json({posts:await fetchPublishedContent(fetchImpl,{includePastEvents})});
+  }
+  if(path==='/api/mailing/flow-settings'){
+    if(request.method==='GET'){
+      return json({...await flowSettings(db,workspaceUserId),fields:FLOW_FIELDS,canEdit:canManageConnections});
+    }
+    if(request.method==='PUT'){
+      if(!canManageConnections)throw failure('Seul l’administrateur peut modifier les flux.',403);
+      const input=await bodyJson(request,4096);
+      const rules=validateFlowRules(input?.rules);
+      if(!rules||!Number.isSafeInteger(input?.revision)||input.revision<0) {
+        throw failure('Saisissez des délais valides et respectez l’ordre des relances et rappels.');
+      }
+      const saved=input.revision===0
+        ? await db.prepare('INSERT INTO studio_mailing_flow_settings (workspace_id,rules_json,revision) VALUES (?,?,1) ON CONFLICT(workspace_id) DO NOTHING RETURNING revision')
+          .bind(workspaceUserId,JSON.stringify(rules)).first()
+        : await db.prepare('UPDATE studio_mailing_flow_settings SET rules_json = ?, revision = revision + 1 WHERE workspace_id = ? AND revision = ? RETURNING revision')
+          .bind(JSON.stringify(rules),workspaceUserId,input.revision).first();
+      if(!saved)throw failure('Les réglages ont changé. Rechargez-les avant de modifier les délais.',409);
+      return json({rules,revision:saved.revision,fields:FLOW_FIELDS,canEdit:true});
+    }
+  }
+  if(path==='/api/mailing/flow'&&request.method==='GET'){
+    const postId=Number(new URL(request.url).searchParams.get('postId'));
+    const post=(await fetchPublishedContent(fetchImpl,{includePastEvents:true})).find(item=>item.id===postId);
+    if(!post)throw failure('Choisissez une publication disponible.',404);
+    return json({steps:await currentFlow(db,workspaceUserId,post)});
+  }
+  if(path==='/api/mailing/registration-template'&&request.method==='GET'){
+    if(!canManageConnections)throw failure('Le modèle Brevo est réservé à l’administration.',403);
+    return new Response(renderRegistrationTemplate(),{headers:{
+      'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
+      'Content-Type':'text/html; charset=utf-8',
+      'Content-Disposition':'attachment; filename="confirmation-evenement-brevo.html"',
+    }});
   }
   if(path==='/api/mailing/automation-preview'&&request.method==='GET'){
     const kind=new URL(request.url).searchParams.get('kind');
@@ -397,7 +475,7 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
   }
   if(path==='/api/mailing/preview'&&request.method==='POST'){
     const input=await bodyJson(request,600000);
-    const draft=await resolvedEmail(input,fetchImpl);
+    const draft=await flowDraft(input,fetchImpl,db,workspaceUserId,{preview:true});
     let recipients;
     try{
       recipients=await mailingAudience(draft,input,{db,workspaceUserId,connectionKey,fetchImpl,listWordPressRegistrations});
@@ -410,7 +488,7 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     return json({
       post,email,intro,
       audience:{kind,name,count:recipients.people?.length??null,registeredCount:recipients.registeredCount,
-        excludedCount:recipients.excluded?.length??null,problem:audienceProblem(draft,recipients)},
+        excludedCount:recipients.excluded?.length??null,problem:audienceProblem(draft,recipients)||flowConfirmation(draft,input)},
       contentHash:await mailingHash(draft,recipients.people),
     });
   }
@@ -422,14 +500,15 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     if(!canScheduleMailing)throw failure('Votre compte ne peut pas programmer de newsletter.',403);
     const input=await bodyJson(request,600000);
     if(input?.confirmed!==true||typeof input?.requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(input.requestId)||typeof input.contentHash!=='string')throw failure('Relisez l’aperçu et confirmez cet envoi.');
-    const prior=await db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE request_id = ? AND user_id = ?').bind(input.requestId,workspaceUserId).first();
+    const requestId=input.flowStep===undefined ? input.requestId : 'flow:'+await hash([workspaceUserId,input.postId,input.flowStep]);
+    const prior=await db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE request_id = ? AND user_id = ?').bind(requestId,workspaceUserId).first();
     if(prior)return json({job:JSON.parse(prior.state_json)});
     const key=await connectionKey();
     if(!key)throw failure('La connexion Brevo doit être configurée avant de programmer cet envoi.',503);
-    const draft=await resolvedEmail(input,fetchImpl);
+    const draft=await flowDraft(input,fetchImpl,db,workspaceUserId);
     const {post,email,purpose,kind}=draft;
     const eventNotice=kind==='event_registrants';
-    const immediate=kind==='newsletter_unregistered';
+    const immediate=Boolean(draft.flow)||kind==='newsletter_unregistered';
 
     const account=await expectedAccount(key,fetchImpl);
     const plan=freeCampaignPlan(account);
@@ -438,7 +517,7 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     const recipients=await mailingAudience(draft,input,{db,workspaceUserId,connectionKey:()=>key,fetchImpl,listWordPressRegistrations});
     const contentHash=await mailingHash(draft,recipients.people);
     if(recipients.people&&contentHash!==input.contentHash)throw failure('La publication, l’e-mail ou les destinataires ont changé. Recommencez la prévisualisation.',409);
-    const problem=audienceProblem(draft,recipients);
+    const problem=audienceProblem(draft,recipients)||flowConfirmation(draft,input);
     if(problem)throw failure(problem,409);
     const {people}=recipients;
     const credits=Number(plan.credits);
@@ -449,11 +528,19 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     if(!sender)throw failure('Authentifiez heritage-libanais.fr et activez une adresse expéditrice sur ce domaine avant un envoi public.',409);
     const replyTo=typeof env.BREVO_REPLY_TO==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.BREVO_REPLY_TO)?env.BREVO_REPLY_TO:sender.email;
     const batches=[];for(let i=0;i<people.length;i+=DAY_CAP)batches.push(people.slice(i,i+DAY_CAP));
-    const now=new Date().toISOString(),job={id:crypto.randomUUID(),postId:post.id,title:post.title,type:post.type,purpose,audience:kind,contentHash,actorUserId:user.userId,createdAt:now,status:'preparing',batches:[],error:null};
-    await db.prepare('INSERT OR IGNORE INTO studio_mailing_jobs (id,user_id,request_id,content_hash,state_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').bind(job.id,workspaceUserId,input.requestId,contentHash,JSON.stringify(job),now,now).run();
-    const existing=await db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE request_id = ? AND user_id = ?').bind(input.requestId,workspaceUserId).first();
+    const now=new Date().toISOString(),job={id:crypto.randomUUID(),postId:post.id,title:post.title,type:post.type,purpose,audience:kind,contentHash,actorUserId:user.userId,createdAt:now,...(draft.flow?{flowStep:draft.flow.id,eventAt:draft.flow.eventAt}:{}),status:'preparing',batches:[],error:null};
+    await db.prepare('INSERT OR IGNORE INTO studio_mailing_jobs (id,user_id,request_id,content_hash,state_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').bind(job.id,workspaceUserId,requestId,contentHash,JSON.stringify(job),now,now).run();
+    const existing=await db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE request_id = ? AND user_id = ?').bind(requestId,workspaceUserId).first();
     if(!existing)throw failure('Une demande d’envoi existe déjà avec cette référence.',409);
     if(JSON.parse(existing.state_json).id!==job.id)return json({job:JSON.parse(existing.state_json)});
+    const verifyImmediateSend=async()=>{
+      const latestDraft=await flowDraft(input,fetchImpl,db,workspaceUserId,{ownJobId:job.id});
+      const latest=await mailingAudience(latestDraft,input,{db,workspaceUserId,connectionKey:()=>key,fetchImpl,listWordPressRegistrations});
+      if(audienceProblem(latestDraft,latest)||await mailingHash(latestDraft,latest.people)!==contentHash){
+        throw failure('La publication, l’e-mail ou les destinataires ont changé. Recommencez la prévisualisation.',409);
+      }
+    };
+    let dispatchStarted=false;
     try{
       for(let i=0;i<batches.length;i++){
         const scheduledAt=immediate?null:nextParisMorning(i+1,new Date(now));
@@ -462,12 +549,14 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
           const part={count:recipients.length,scheduledAt,status:'preparing',batchId:crypto.randomUUID()};
           job.batches.push(part);
           await saveJob(db,job);
+          if(immediate)await verifyImmediateSend();
+          dispatchStarted=true;
           const result=await brevo(key,'/smtp/email',{method:'POST',body:{
             sender:{email:sender.email,name:'Héritage Libanais'},replyTo:{email:replyTo},subject:email.subject,htmlContent:email.html,
-            scheduledAt,batchId:part.batchId,messageVersions:recipients.map(({email})=>({to:[{email}]})),
+            ...(scheduledAt?{scheduledAt}:{}),batchId:part.batchId,messageVersions:recipients.map(({email})=>({to:[{email}]})),
           },fetchImpl});
           if(result?.messageIds?.length!==recipients.length)throw failure('Brevo n’a pas confirmé la programmation de tous les e-mails.',502);
-          part.status='scheduled';
+          part.status=immediate?'submitted':'scheduled';
           await saveJob(db,job);
           continue;
         }
@@ -482,11 +571,8 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
         part.campaignId=campaign.id;part.status='campaign_created';await saveJob(db,job);
         if(immediate){
           await verifyListMembers(key,list.id,new Set(people.map(person=>person.id)),fetchImpl);
-          const latestDraft=await resolvedEmail(input,fetchImpl);
-          const latest=await mailingAudience(latestDraft,input,{db,workspaceUserId,connectionKey:()=>key,fetchImpl,listWordPressRegistrations});
-          if(audienceProblem(latestDraft,latest)||await mailingHash(latestDraft,latest.people)!==contentHash){
-            throw failure('La publication, l’e-mail ou les destinataires ont changé. Recommencez la prévisualisation.',409);
-          }
+          await verifyImmediateSend();
+          dispatchStarted=true;
           await brevo(key,`/emailCampaigns/${campaign.id}/sendNow`,{method:'POST',fetchImpl});
           part.status='submitted';await saveJob(db,job);
           continue;
@@ -499,8 +585,19 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
         if(!['queued','inProcess','sent'].includes(detail?.status))throw failure('Brevo a conservé la campagne en brouillon. Aucun envoi automatique confirmé.',502);
         part.status=detail.status;await saveJob(db,job);
       }
-      job.status=immediate?'submitted':'scheduled';await saveJob(db,job);return json({job});
-    }catch(e){job.status='needs_review';job.error=e.message;await saveJob(db,job);return json({job},e.status===409?409:502);}
+      job.status=immediate?'submitted':'scheduled';if(draft.flow)job.submittedAt=new Date().toISOString();await saveJob(db,job);return json({job});
+    }catch(e){
+      job.error=e.message;
+      if(draft.flow&&!dispatchStarted){
+        job.status='not_sent';
+        await db.prepare('UPDATE studio_mailing_jobs SET request_id = ?, state_json = ?, updated_at = ? WHERE id = ?')
+          .bind(job.id,JSON.stringify(job),new Date().toISOString(),job.id).run();
+      }else{
+        job.status='needs_review';
+        await saveJob(db,job);
+      }
+      return json({job},e.status===409?409:502);
+    }
   }
   return null;
 }

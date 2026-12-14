@@ -33,7 +33,7 @@ function call(route,{actor=editor,access=editorAccess,env={},db=blockedDb,fetchI
 }
 function database(){
   const sql=new DatabaseSync(':memory:');
-  for(const file of ['0000_productive_mister_fear.sql','0001_past_gressill.sql','0003_event_registrations.sql','0005_brevo_event_lists.sql','0006_brevo_event_registrants.sql']){
+  for(const file of ['0000_productive_mister_fear.sql','0001_past_gressill.sql','0003_event_registrations.sql','0005_brevo_event_lists.sql','0006_brevo_event_registrants.sql','0009_mailing_flow_settings.sql']){
     sql.exec(readFileSync(new URL('../drizzle/'+file,import.meta.url),'utf8'));
   }
   const db={prepare(query){
@@ -445,4 +445,80 @@ test('WordPress event registrants drive the recipient count, and their CSV stays
   await assert.rejects(call('registrations.csv?postId=16'),{status:403});
   const csv=await call('registrations.csv?postId=16',{actor:owner,access:ownerAccess,fetchImpl,listWordPressRegistrations});
   assert.match(await csv.text(),/"'=Nom","attendee@example.test"/);
+});
+
+test('the owner edits shared flow rules and cannot overwrite a concurrent change',async()=>{
+  const {db}=database();
+  const settings=await (await call('flow-settings',{db})).json();
+  assert.equal(settings.rules.firstFollowUp,7);
+  assert.equal(settings.canEdit,false);
+  const body={revision:settings.revision,rules:{...settings.rules,firstFollowUp:5}};
+  await assert.rejects(call('flow-settings',{method:'PUT',db,body}),{status:403});
+  const edit={db,method:'PUT',actor:owner,access:ownerAccess};
+  const saved=await (await call('flow-settings',{...edit,body})).json();
+  assert.equal(saved.revision,1);
+  assert.equal((await (await call('flow-settings',{db})).json()).rules.firstFollowUp,5);
+  assert.equal((await (await call('flow-settings',{db,access:personalAccess})).json()).rules.firstFollowUp,7);
+  await assert.rejects(call('flow-settings',{...edit,body}),{status:409});
+  await assert.rejects(call('flow-settings',{...edit,body:{revision:1,rules:{...saved.rules,lastCall:4}}}),{status:400});
+});
+
+test('the flow checks the day, fresh audience and one Brevo submission per stage',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2027-01-02T11:00:00Z')});
+  const {db}=database();
+  let date='2027-01-24T18:00:00+01:00';
+  const event=()=>({id:28,link:'https://heritage-libanais.fr/rencontre/',title:{rendered:'Une rencontre'},
+    content:{rendered:`<article class="event-hero studio-wordpress-registration"><time datetime="${date}">Bientôt</time></article>`}});
+  const contacts=[
+    {id:1,email:'registered@example.com',attributes:{HL_SIGNUP_SOURCE:'heritage-libanais.fr/la-lettre',HL_CONSENT_VERSION:'v1'}},
+    {id:2,email:'subscriber@example.com',attributes:{HL_SIGNUP_SOURCE:'heritage-libanais.fr/la-lettre',HL_CONSENT_VERSION:'v1'}},
+  ];
+  let registrants=[{email:'registered@example.com'}],changeDuringDraft=false;
+  const brevo=eventProvider(contacts,{onDraft(){if(changeDuringDraft)registrants=contacts;}});
+  const options={db,env:{BREVO_API_KEY:'shared-service-key'},listWordPressRegistrations:async()=>registrants,
+    fetchImpl:async(url,params)=>new URL(url).pathname==='/wp-json/wp/v2/posts'?Response.json([event()]):brevo.fetchImpl(url,params)};
+  const json=async(route,method,body)=>(await call(route,{...options,method,body})).json();
+  const prepare=body=>json('preview','POST',{postId:28,...body});
+  const send=(input,preview)=>json('send','POST',{postId:28,...input,requestId:crypto.randomUUID(),contentHash:preview.contentHash,confirmed:true});
+  const announcement={flowStep:'event_announcement',registrationsOpen:true};
+  const unchecked=await prepare({flowStep:'event_announcement'});
+  assert.match(unchecked.audience.problem,/inscriptions sont ouvertes/);
+  const announcementPreview=await prepare(announcement);
+  const first=await send(announcement,announcementPreview);
+  assert.equal(first.job.status,'submitted');
+  assert.equal((await send(announcement,announcementPreview)).job.id,first.job.id);
+  const relay={flowStep:'first_follow_up',registrationsOpen:true};
+  assert.match((await prepare(relay)).audience.problem,/jour indiqué/);
+  await assert.rejects(send(relay,announcementPreview),{status:409});
+
+  t.mock.timers.setTime(Date.parse('2027-01-09T12:00:00Z'));
+  const ready=await prepare(relay);
+  assert.equal(ready.audience.count,1);
+  assert.equal(ready.audience.excludedCount,1);
+  changeDuringDraft=true;
+  const interrupted=await send(relay,ready);
+  assert.equal(interrupted.job.status,'not_sent');
+  assert.equal(brevo.sent.length,1);
+  changeDuringDraft=false;
+  registrants=[{email:'registered@example.com'}];
+  assert.equal((await send(relay,await prepare(relay))).job.status,'submitted');
+  assert.equal(brevo.sent.length,2);
+
+  date='2027-01-30T18:00:00+01:00';
+  const {steps}=await json('flow?postId=28','GET');
+  assert.equal(steps.find(step=>step.id==='reminder').date,'2027-01-23');
+  const moved={flowStep:steps.find(step=>step.id.startsWith('rescheduled:')).id};
+  assert.equal((await send(moved,await prepare(moved))).job.status,'submitted');
+  assert.deepEqual(brevo.transactional.at(-1),[{to:[{email:'registered@example.com'}]}]);
+});
+
+test('the Brevo registration export uses the WordPress parameters and requires owner access',async()=>{
+  await assert.rejects(call('registration-template'),{status:403});
+  const response=await call('registration-template',{access:ownerAccess,actor:owner});
+  assert.match(response.headers.get('Content-Disposition'),/^attachment;/);
+  const html=await response.text();
+  for(const param of ['EVENT_TITLE','EVENT_DATE','EVENT_VENUE','EVENT_URL']){
+    assert.ok(html.includes('{{ params.'+param+' }}'));
+  }
+  assert.doesNotMatch(html,/brevo-event-url/);
 });

@@ -1564,9 +1564,9 @@ try {
   }
 } catch { /* A local draft is optional. */ }
 const mailingPost=()=>mailingPosts.find(post=>post.id===Number($('mailing-post').value));
-const mailingPurpose=()=>$('mailing-purpose').value;
+const mailingPurpose=()=>selectedFlowStep?.purpose||$('mailing-purpose').value;
 const mailingAudience=()=>$('mailing-audience-select').value;
-const mailingDraftKey=()=>$('mailing-post').value+':'+mailingPurpose();
+const mailingDraftKey=()=>$('mailing-post').value+':'+(selectedFlowStep?.id||mailingPurpose());
 const mailingUsesExternal=()=>!$('mailing-external').hidden;
 function saveMailingDraft() {
   selectedMailing={postId:$('mailing-post').value,purpose:mailingPurpose(),audience:mailingAudience(),drafts:Object.fromEntries(mailingDrafts)};
@@ -1587,8 +1587,129 @@ function mailingInvalidate() {
   $('mailing-preview').disabled=!mailingPost();
   updateMailingSend();
 }
+const flowLabels={
+  story:'Nouveau récit',event_announcement:'Annonce',first_follow_up:'Première relance',last_call:'Dernier appel',
+  registration:'Confirmation individuelle',preparation:'Préparer votre venue',reminder:'Premier rappel',
+  last_reminder:'Dernier rappel',thanks:'Remerciement',
+};
+const flowLabel=id=>id.startsWith('rescheduled:')?'Changement de date':flowLabels[id];
+const canPrepareFlow=step=>['ready','upcoming'].includes(step.status);
+const flowStatuses={
+  ready:'À valider',upcoming:'À venir',waiting:'En attente',disabled:'Désactivé',skipped:'Hors délai ou indisponible',
+  submitted:'Pris en charge',review:'À vérifier',external:'Système d’inscription',
+};
+let selectedFlowStep=null;
+let mailingFlowRequest=0;
+let flowSettings=null;
+
+async function loadFlowSettings() {
+  const panel=$('mailing-flow-form');
+  const status=$('mailing-flow-settings-status');
+  try {
+    flowSettings=await mailingJson('/api/mailing/flow-settings',{signal:AbortSignal.timeout(12000)});
+    const fields=$('mailing-flow-fields');
+    fields.replaceChildren();
+    for(const field of flowSettings.fields){
+      const label=document.createElement('label');
+      label.textContent=field.label;
+      const input=document.createElement('input');
+      Object.assign(input,{type:'number',name:field.key,min:field.min??0,max:field.max,
+        value:flowSettings.rules[field.key],required:true,readOnly:!flowSettings.canEdit});
+      label.append(input);
+      fields.append(label);
+    }
+    panel.querySelector('button').hidden=!flowSettings.canEdit;
+    panel.hidden=false;
+    status.textContent='';
+  } catch(error) {
+    status.textContent=error.message;
+  }
+}
+function selectFlowStep(step) {
+  if(!$('mailing-flow-section'))return selectMailingPost();
+  selectedFlowStep=step;
+  $('mailing-flow-open').checked=false;
+  $('mailing-flow-open-field').hidden=!step?.registrationsOpen;
+  $('mailing-flow-clear').hidden=!step;
+  $('mailing-flow-selected').hidden=!step;
+  $('mailing-flow-selected').textContent=step?`Étape sélectionnée · ${flowLabel(step.id)}`:'';
+  selectMailingPost(step?.purpose,undefined,step?.audience);
+  if(step&&mailingUsesExternal()){
+    $('mailing-external-complete').checked=false;
+    saveExternalRegistrations();
+    scheduleMailingPreview();
+  }
+}
+async function loadPublicationFlow() {
+  if(!$('mailing-flow-section'))return;
+  const request=++mailingFlowRequest;
+  const post=mailingPost();
+  $('mailing-flow-section').hidden=!post;
+  $('mailing-flow-steps').replaceChildren();
+  if(!post)return;
+  const status=$('mailing-flow-status');
+  status.textContent='Calcul du calendrier…';
+  try {
+    const {steps}=await mailingJson('/api/mailing/flow?postId='+post.id,{signal:AbortSignal.timeout(12000)});
+    if(request!==mailingFlowRequest)return;
+    for(const step of steps){
+      const row=document.createElement('li');
+      const title=document.createElement('strong');
+      title.textContent=flowLabel(step.id);
+      const detail=document.createElement('span');
+      const day=step.date?new Date(step.date+'T12:00:00Z').toLocaleDateString('fr-FR',{dateStyle:'long',timeZone:'Europe/Paris'}):null;
+      detail.textContent=[day,flowStatuses[step.status],step.detail].filter(Boolean).join(' · ');
+      row.append(title,detail);
+      if(canPrepareFlow(step)){
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='button secondary';
+        button.textContent='Préparer';
+        button.setAttribute('aria-label','Préparer · '+flowLabel(step.id));
+        button.addEventListener('click',()=>selectFlowStep(step));
+        row.append(button);
+      }
+      $('mailing-flow-steps').append(row);
+    }
+    if(selectedFlowStep && !steps.some(step=>step.id===selectedFlowStep.id&&canPrepareFlow(step))){
+      selectFlowStep(null);
+    }
+    status.textContent='';
+  } catch(error) {
+    if(request===mailingFlowRequest)status.textContent=error.message;
+  }
+}
+$('mailing-flow-settings')?.addEventListener('toggle',event=>{
+  if(event.target.open&&!flowSettings)void loadFlowSettings();
+});
+$('mailing-flow-form')?.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(!flowSettings?.canEdit)return;
+  const status=$('mailing-flow-settings-status');
+  const button=event.submitter;
+  button.disabled=true;
+  const rules=Object.fromEntries([...new FormData(event.currentTarget)].map(([key,value])=>[key,Number(value)]));
+  try {
+    flowSettings=await mailingJson('/api/mailing/flow-settings',{
+      method:'PUT',body:JSON.stringify({rules,revision:flowSettings.revision}),signal:AbortSignal.timeout(12000),
+    });
+    status.textContent='Délais enregistrés.';
+    void loadPublicationFlow();
+    if(selectedFlowStep)scheduleMailingPreview();
+  } catch(error) {
+    if(error.status===409)await loadFlowSettings();
+    status.textContent=error.message;
+  } finally {button.disabled=false;}
+});
+$('mailing-flow-refresh')?.addEventListener('click',loadPublicationFlow);
+$('mailing-flow-clear')?.addEventListener('click',()=>selectFlowStep(null));
+$('mailing-flow-open')?.addEventListener('change',()=>scheduleMailingPreview());
 function mailingInput() {
   const input={postId:mailingPost().id,purpose:mailingPurpose(),audience:mailingAudience()};
+  if(selectedFlowStep){
+    input.flowStep=selectedFlowStep.id;
+    input.registrationsOpen=$('mailing-flow-open').checked;
+  }
   const draft=mailingDrafts.get(mailingDraftKey());
   for(const key of Object.keys(mailingFields)){
     if(draft?.[key])input[key]=draft[key];
@@ -1603,17 +1724,17 @@ function selectMailingAudience(preferred) {
   const purpose=mailingPurpose();
   const signup=post?.type==='evenement'&&post.registrationSource!=='none'&&Boolean(purpose);
   const defaultAudience=purpose==='follow_up'?'newsletter_unregistered'
-    : ['confirmation','reminder','thanks'].includes(purpose)?'event_registrants':'newsletter';
+    : ['confirmation','rescheduled','reminder','thanks'].includes(purpose)?'event_registrants':'newsletter';
   const choices=signup&&defaultAudience==='newsletter'?['newsletter','newsletter_unregistered']:[defaultAudience];
   const select=$('mailing-audience-select');
   for(const option of select.options)option.disabled=!choices.includes(option.value);
   select.value=choices.includes(preferred)?preferred:defaultAudience;
-  select.disabled=!post||!purpose||choices.length===1;
+  select.disabled=Boolean(selectedFlowStep)||!post||!purpose||choices.length===1;
 }
 function updateMailingAudience() {
   const post=mailingPost();
   const selected=mailingAudience();
-  const immediate=selected==='newsletter_unregistered';
+  const immediate=Boolean(selectedFlowStep)||selected==='newsletter_unregistered';
   const external=post?.registrationSource==='external';
   $('mailing-external').hidden=!external||selected==='newsletter';
   $('mailing-event-list').hidden=!studioAccess.canScheduleMailing||
@@ -1632,7 +1753,7 @@ function updateMailingAudience() {
 function loadMailingEditor(preferredAudience) {
   const post=mailingPost();
   const event=post?.type==='evenement';
-  $('mailing-purpose-field').hidden=!event;
+  $('mailing-purpose-field').hidden=!event||Boolean(selectedFlowStep);
   selectMailingAudience(preferredAudience);
   updateMailingAudience();
   const external=externalRegistrations.get(post?.id);
@@ -1806,6 +1927,8 @@ async function mailingRefresh({postId,intro}={}){
       if(group.children.length)select.append(group);
     }
     select.value=mailingPosts.some(post=>String(post.id)===preferred)?preferred:'';
+    if(selectedFlowStep)selectFlowStep(null);
+    void loadPublicationFlow();
     selectMailingPost(postId?undefined:selectedMailing.purpose,intro,postId?undefined:selectedMailing.audience);
     if(!mailingPosts.length)$('mailing-post-note').textContent='Aucune publication disponible pour un envoi.';
     else if(postId&&!select.value)$('mailing-post-note').textContent='Cette publication n’apparaît pas encore dans WordPress.';
@@ -1815,7 +1938,7 @@ async function mailingRefresh({postId,intro}={}){
 }
 function mailingShowJob(job){
   const box=$('mailing-job');box.replaceChildren();box.hidden=false;
-  const title=document.createElement('strong');title.textContent=job.status==='submitted'?'Envoi déclenché dans Brevo':job.status==='scheduled'?'Envoi programmé dans Brevo':'Envoi à vérifier dans Brevo';box.append(title);
+  const title=document.createElement('strong');title.textContent=job.status==='submitted'?'Envoi déclenché dans Brevo':job.status==='scheduled'?'Envoi programmé dans Brevo':job.status==='not_sent'?'Envoi interrompu avant transmission':'Envoi à vérifier dans Brevo';box.append(title);
   const content=document.createElement('p');content.textContent=job.title||'';box.append(content);
   for(const part of job.batches||[]){const line=document.createElement('p');const date=part.scheduledAt?new Date(part.scheduledAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',dateStyle:'full',timeStyle:'short'}):'';line.textContent=[`${part.count} destinataire(s)`,date,part.campaignId?'campagne Brevo '+part.campaignId:''].filter(Boolean).join(' · ');box.append(line);}
   if(job.error){const error=document.createElement('p');error.textContent=job.error;box.append(error);}
@@ -1965,6 +2088,11 @@ async function loadAutomationPreview() {
     if(request===automationPreviewRequest)subject.textContent=error.message;
   }
 }
+$('mailing-automation-template').addEventListener('change',()=>{
+  const link=$('mailing-registration-template');
+  if(link)link.hidden=!studioAccess.canManageConnections||
+    $('mailing-automation-template').value!=='registration';
+});
 $('mailing-automation-preview').addEventListener('click',loadAutomationPreview);
 $('mailing-automation-template').addEventListener('change',loadAutomationPreview);
 $('mailing-automation').addEventListener('toggle',event=>{
@@ -1975,7 +2103,10 @@ $('mailing-recheck').addEventListener('click',async()=>{
   await refreshMailingConnection();
   if(mailingPost())scheduleMailingPreview();
 });
-$('mailing-post').addEventListener('change',()=>selectMailingPost());
+$('mailing-post').addEventListener('change',()=>{
+  selectFlowStep(null);
+  void loadPublicationFlow();
+});
 $('mailing-purpose').addEventListener('change',()=>{
   loadMailingEditor();
   saveMailingDraft();
@@ -2050,12 +2181,14 @@ $('mailing-send').addEventListener('click',async()=>{
       ...preview.input,contentHash:preview.contentHash,requestId:preview.requestId,confirmed:true,
     })});
     mailingShowJob(job);
+    if(preview.input.flowStep)void loadPublicationFlow();
     $('mailing-send-status').textContent=job.status==='submitted'?'Envoi déclenché dans Brevo.'
       :job.status==='scheduled'?'Envoi programmé.':'Une étape doit être vérifiée dans Brevo.';
     if(mailingPreview===preview)mailingPreview=null;
   }catch(error){
     $('mailing-send-status').textContent=error.message;
     if(error.job)mailingShowJob(error.job);
+    if(preview.input.flowStep)void loadPublicationFlow();
     if((error.job||error.status===409)&&mailingPreview===preview)mailingInvalidate();
   }finally{
     mailingSending=false;
