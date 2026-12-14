@@ -1595,8 +1595,8 @@ const flowLabels={
 const flowLabel=id=>id.startsWith('rescheduled:')?'Changement de date':flowLabels[id];
 const canPrepareFlow=step=>['ready','upcoming'].includes(step.status);
 const flowStatuses={
-  ready:'À valider',upcoming:'À venir',waiting:'En attente',disabled:'Désactivé',skipped:'Hors délai ou indisponible',
-  submitted:'Pris en charge',review:'À vérifier',external:'Système d’inscription',
+  ready:'À valider',upcoming:'À venir',waiting:'En attente',disabled:'Désactivé',skipped:'Étape ignorée',
+  submitted:'Transmis à Brevo',review:'À vérifier',external:'Système d’inscription',
 };
 let selectedFlowStep=null;
 let mailingFlowRequest=0;
@@ -1635,7 +1635,7 @@ function selectFlowStep(step) {
   if(selection)selection.hidden=!step;
   $('mailing-flow-selected').hidden=!step;
   $('mailing-flow-selected').textContent=step?`En préparation · ${flowLabel(step.id)}`:'';
-  for(const button of $('mailing-flow-steps').querySelectorAll('[data-flow-step]')){
+  for(const button of $('mailing-flow-section').querySelectorAll('[data-flow-step]')){
     button.setAttribute('aria-pressed',String(button.dataset.flowStep===step?.id));
   }
   selectMailingPost(step?.purpose,undefined,step?.audience);
@@ -1675,18 +1675,48 @@ function mailingFlowRow(step) {
   state.className='mailing-flow-state';
   state.textContent=flowStatuses[step.status];
   row.append(when,copy,state);
-  if(canPrepareFlow(step)){
-    const button=document.createElement('button');
-    button.type='button';
-    button.className=step.status==='ready'?'button primary':'button secondary';
-    button.textContent='Préparer';
-    button.dataset.flowStep=step.id;
-    button.setAttribute('aria-label','Préparer · '+flowLabel(step.id));
-    button.setAttribute('aria-pressed',String(selectedFlowStep?.id===step.id));
-    button.addEventListener('click',()=>selectFlowStep(step));
-    row.append(button);
-  }
+  if(canPrepareFlow(step))row.append(mailingFlowButton(step));
   return row;
+}
+function mailingFlowButton(step) {
+  const button=document.createElement('button');
+  button.type='button';
+  button.className=step.status==='ready'?'button primary':'button secondary';
+  button.textContent='Préparer l’e-mail';
+  button.dataset.flowStep=step.id;
+  button.setAttribute('aria-label','Préparer · '+flowLabel(step.id));
+  button.setAttribute('aria-pressed',String(selectedFlowStep?.id===step.id));
+  button.addEventListener('click',()=>selectFlowStep(step));
+  return button;
+}
+function renderNextMailing(steps,container) {
+  if(!container)return;
+  const next=steps.find(step=>step.status==='ready')??
+    steps.filter(step=>step.status==='upcoming').sort((a,b)=>a.date.localeCompare(b.date))[0];
+  const copy=document.createElement('div');
+  const title=document.createElement('strong');
+  const message=document.createElement('p');
+  copy.append(title,message);
+  if(!next){
+    title.textContent='Aucun e-mail à préparer';
+    message.textContent=steps.some(step=>step.status==='review')
+      ?'Un envoi reste à vérifier dans Brevo. Consultez le calendrier.'
+      :'Consultez le calendrier pour retrouver les étapes de cette publication.';
+    container.replaceChildren(copy);
+    return;
+  }
+  title.textContent=flowLabel(next.id);
+  const audience={
+    newsletter:'Abonnés à la newsletter',
+    newsletter_unregistered:'Abonnés non inscrits à l’événement',
+    event_registrants:'Inscrits à l’événement',
+  }[next.audience];
+  const availability=next.status==='ready'?null:
+    'Envoi le '+new Date(next.date+'T12:00:00Z').toLocaleDateString('fr-FR',{
+      day:'numeric',month:'long',timeZone:'Europe/Paris',
+    });
+  message.textContent=[audience,availability].filter(Boolean).join(' · ');
+  container.replaceChildren(copy,mailingFlowButton(next));
 }
 async function loadPublicationFlow() {
   if(!$('mailing-flow-section'))return;
@@ -1694,6 +1724,10 @@ async function loadPublicationFlow() {
   const post=mailingPost();
   $('mailing-flow-section').hidden=!post;
   $('mailing-flow-steps').replaceChildren();
+  const next=$('mailing-flow-next');
+  const history=$('mailing-flow-history');
+  next?.replaceChildren();
+  if(history&&!post)history.hidden=true;
   if(!post)return;
   const status=$('mailing-flow-status');
   status.textContent='Calcul du calendrier…';
@@ -1701,6 +1735,8 @@ async function loadPublicationFlow() {
     const {steps}=await mailingJson('/api/mailing/flow?postId='+post.id,{signal:AbortSignal.timeout(12000)});
     if(request!==mailingFlowRequest)return;
     const catalogue=$('mailing-flow-steps');
+    renderNextMailing(steps,next);
+    if(history)history.hidden=false;
     const groups=[
       {label:'La Newsletter',steps:steps.filter(step=>step.audience?.startsWith('newsletter'))},
       {label:'Inscrits à l’événement',steps:steps.filter(step=>step.audience==='event_registrants'||step.id==='registration')},
@@ -2162,6 +2198,8 @@ $('mailing-recheck').addEventListener('click',async()=>{
   if(mailingPost())scheduleMailingPreview();
 });
 $('mailing-post').addEventListener('change',()=>{
+  const history=$('mailing-flow-history');
+  if(history)history.open=false;
   selectFlowStep(null);
   void loadPublicationFlow();
 });

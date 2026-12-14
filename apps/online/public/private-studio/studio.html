@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Studio privé · Héritage Libanais</title>
-  <link rel="stylesheet" href="studio-workbench.css?v=calendrier-mailing">
+  <link rel="stylesheet" href="studio-workbench.css?v=prochain-mailing">
   <link rel="stylesheet" href="studio-preview.css?v=gabarits-v1">
-  <script type="module" src="studio-workbench.js?v=calendrier-mailing"></script>
+  <script type="module" src="studio-workbench.js?v=prochain-mailing"></script>
 </head>
 <body>
   <a class="skip" href="#main">Aller au dossier</a>
@@ -266,17 +266,16 @@
         <div class="mailing-card-head"><h3>1. Publication</h3><button id="mailing-refresh" type="button" class="button secondary">Actualiser les publications</button></div>
         <label>Récit ou événement publié <select id="mailing-post"><option value="">Chargement des publications…</option></select></label>
         <section id="mailing-flow-section" class="mailing-flow" aria-labelledby="mailing-flow-title" hidden>
-          <header class="mailing-flow-header">
-            <div>
-              <h4 id="mailing-flow-title">Calendrier des envois</h4>
-              <p>Heure de Paris · Envoi après validation</p>
-            </div>
+          <h4 id="mailing-flow-title">Prochain e-mail</h4>
+          <div id="mailing-flow-next" class="mailing-flow-next"></div>
+          <details id="mailing-flow-history" class="mailing-flow-history" hidden>
+            <summary>Voir tous les e-mails</summary>
             <div class="mailing-flow-tools">
               <button type="button" class="button secondary" id="mailing-flow-edit">Régler les délais</button>
               <button type="button" class="button secondary" id="mailing-flow-refresh">Actualiser</button>
             </div>
-          </header>
-          <div id="mailing-flow-steps"></div>
+            <div id="mailing-flow-steps"></div>
+          </details>
           <p id="mailing-flow-status" class="hint" role="status"></p>
           <div id="mailing-flow-selection" class="mailing-flow-selection" hidden>
             <div>

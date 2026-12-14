@@ -71,23 +71,38 @@
   border: 1px solid #ced8cf;
   background: #fffdf7;
 }
-.mailing-flow-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.mailing-flow-header h4 {
+.mailing-flow h4 {
   margin: 0;
   font: 600 clamp(23px, 4vw, 30px)/1.12 var(--display);
 }
-.mailing-flow-header p {
-  margin: 6px 0 0;
+.mailing-flow-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 14px;
+  padding: clamp(12px, 3vw, 20px);
+  border-left: 3px solid #347652;
+  background: #edf2eb;
+}
+.mailing-flow-next:empty { display: none; }
+.mailing-flow-next strong { font-size: 17px; }
+.mailing-flow-next p {
+  margin: 5px 0 0;
+  color: #435b4c;
   font-size: 13px;
-  color: #53665b;
+}
+.mailing-flow-history summary {
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 0;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
 }
 .mailing-flow-tools {
+  margin-top: 8px;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -112,7 +127,7 @@
 }
 .mailing-flow-steps li {
   display: grid;
-  grid-template-columns: 90px minmax(0, 1fr) max-content 84px;
+  grid-template-columns: 90px minmax(0, 1fr) max-content 130px;
   align-items: center;
   gap: 8px 12px;
   min-height: 58px;
