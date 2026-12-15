@@ -257,16 +257,30 @@
       <div class="mailing-card">
         <div class="mailing-card-head"><h3>1. Publication</h3><button id="mailing-refresh" type="button" class="button secondary">Actualiser les publications</button></div>
         <label>Récit ou événement publié <select id="mailing-post"><option value="">Chargement des publications…</option></select></label>
-        <section id="mailing-flow-section" aria-labelledby="mailing-flow-title" hidden>
-          <div class="mailing-card-head"><h4 id="mailing-flow-title">Calendrier des envois</h4>
-            <button type="button" class="button secondary" id="mailing-flow-refresh">Actualiser</button>
+        <section id="mailing-flow-section" class="mailing-flow" aria-labelledby="mailing-flow-title" hidden>
+          <div class="mailing-flow-heading">
+            <div>
+              <h4 id="mailing-flow-title">Calendrier des envois</h4>
+              <p class="hint">Les e-mails restent à envoyer manuellement.</p>
+            </div>
+            <div class="mailing-flow-tools">
+              <button type="button" class="button secondary" id="mailing-flow-edit">Régler les délais</button>
+              <button type="button" class="button secondary" id="mailing-flow-refresh">Actualiser</button>
+            </div>
           </div>
-          <p class="hint">Dates en heure de Paris. Les étapes prêtes partent après validation dans le Studio.</p>
-          <ol id="mailing-flow-steps" class="mailing-flow-steps"></ol>
-          <p id="mailing-flow-status" class="hint" role="status"></p>
-          <p id="mailing-flow-selected" hidden></p>
-          <button id="mailing-flow-clear" type="button" class="button secondary" hidden>Revenir à l’envoi libre</button>
-          <label id="mailing-flow-open-field" class="confirmation" hidden><input type="checkbox" id="mailing-flow-open"> Les inscriptions sont ouvertes et il reste des places.</label>
+          <div id="mailing-flow-next" class="mailing-flow-next"></div>
+          <details id="mailing-flow-history" class="mailing-flow-history" hidden>
+            <summary>Historique et autres e-mails</summary>
+            <div id="mailing-flow-steps"></div>
+          </details>
+          <p id="mailing-flow-status" class="hint" tabindex="-1" role="status"></p>
+          <div id="mailing-flow-selection" class="mailing-flow-selection" hidden>
+            <div>
+              <strong id="mailing-flow-selected" hidden></strong>
+              <label id="mailing-flow-open-field" class="confirmation" hidden><input type="checkbox" id="mailing-flow-open"> Les inscriptions sont ouvertes et il reste des places.</label>
+            </div>
+            <button id="mailing-flow-clear" type="button" class="button secondary" hidden>Revenir à l’envoi libre</button>
+          </div>
         </section>
         <label id="mailing-purpose-field" hidden>Mail à envoyer
           <select id="mailing-purpose">
@@ -308,7 +322,7 @@
         <p id="mailing-quota-note" class="hint">Le Studio programme jusqu’à 250 e-mails par jour, à 10 h, à partir du lendemain.</p>
         <button id="mailing-preview" type="button" class="button secondary">Actualiser l’aperçu du mail</button>
         <p id="mailing-preview-status" class="hint" role="status"></p>
-        <div id="mailing-preview-panel" hidden><p><strong>Objet :</strong> <span id="mailing-subject"></span></p><p><strong>Aperçu :</strong> <span id="mailing-preheader"></span></p><iframe id="mailing-preview-frame" title="Aperçu de la Newsletter" sandbox=""></iframe></div>
+        <div id="mailing-preview-panel" tabindex="-1" hidden><p><strong>Objet :</strong> <span id="mailing-subject"></span></p><p><strong>Aperçu :</strong> <span id="mailing-preheader"></span></p><iframe id="mailing-preview-frame" title="Aperçu de la Newsletter" sandbox=""></iframe></div>
       </div>
       <div class="mailing-card">
         <h3 id="mailing-send-title">3. Programmer l’envoi</h3><label id="mailing-confirmation" class="confirmation"><input id="mailing-confirm" type="checkbox"> <span id="mailing-confirm-label">J’ai relu le contenu, le lien et les destinataires. Je veux programmer cet envoi dans Brevo.</span></label>
