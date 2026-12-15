@@ -1,5 +1,9 @@
-const COLORS = Object.freeze({ ink: '#123C32', green: '#1B5A45', red: '#B82F2B', paper: '#F7F4EC', sand: '#E6DDCB', mist: '#DCE8DF' });
+import {EVENT_ICONS} from '../public/private-studio/studio-model.mjs';
+
+const COLORS = Object.freeze({ ink: '#123C32', red: '#B82F2B', paper: '#F7F4EC', white: '#FFFDFA', mist: '#DCE8DF', line: '#C7CEC3' });
 const SITE = 'https://heritage-libanais.fr';
+const ASSETS = SITE + '/wp-content/themes/heritage-libanais/assets/mailing';
+const DEFAULT_PICTOGRAM = '03-cedre';
 
 const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 function httpsUrl(value, fallback) {
@@ -9,10 +13,10 @@ function httpsUrl(value, fallback) {
 function paragraph(value) { return `<p style="margin:0 0 20px;color:${COLORS.ink};font:16px/1.55 Arial,sans-serif">${escapeHtml(value).replace(/\r?\n/g, '<br>')}</p>`; }
 function row(label, value) {
   if (!value) return '';
-  return `<tr><td style="padding:11px 0;border-top:1px solid #C7CEC3;color:${COLORS.ink};font:700 11px/1.4 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;width:115px;vertical-align:top">${escapeHtml(label)}</td><td style="padding:11px 0;border-top:1px solid #C7CEC3;color:${COLORS.ink};font:15px/1.45 Arial,sans-serif">${escapeHtml(value)}</td></tr>`;
+  return `<tr><td style="padding:11px 0;border-top:1px solid ${COLORS.line};color:${COLORS.ink};font:700 11px/1.4 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;width:115px;vertical-align:top">${escapeHtml(label)}</td><td style="padding:11px 0;border-top:1px solid ${COLORS.line};color:${COLORS.ink};font:15px/1.45 Arial,sans-serif">${escapeHtml(value)}</td></tr>`;
 }
 function button(label, href) {
-  return `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:28px 0"><tr><td bgcolor="${COLORS.ink}" style="padding:13px 20px"><a href="${escapeHtml(href)}" style="color:#FFFFFF;text-decoration:none;font:700 15px/1.3 Arial,sans-serif">${escapeHtml(label)} &nbsp;↗</a></td></tr></table>`;
+  return `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:28px 0"><tr><td bgcolor="${COLORS.ink}"><a href="${escapeHtml(href)}" style="display:inline-block;padding:14px 20px;color:${COLORS.white};text-decoration:none;font:700 16px/20px Arial,sans-serif;mso-padding-alt:0"><!--[if mso]><i style="letter-spacing:20px;mso-font-width:-100%;mso-text-raise:21pt">&nbsp;</i><![endif]--><span style="mso-text-raise:10pt">${escapeHtml(label)} &nbsp;<span aria-hidden="true">&#x2197;&#xFE0E;</span></span><!--[if mso]><i style="letter-spacing:20px;mso-font-width:-100%">&nbsp;</i><![endif]--></a></td></tr></table>`;
 }
 function image(url, alt, credit) {
   if (!url) return '';
@@ -20,9 +24,36 @@ function image(url, alt, credit) {
   if (!safe) return '';
   return `<img src="${escapeHtml(safe)}" alt="${escapeHtml(alt || '')}" width="560" style="display:block;width:100%;height:auto;border:0;background:${COLORS.mist}">${credit ? `<p style="margin:6px 0 22px;color:#5C675E;font:12px/1.4 Arial,sans-serif">${escapeHtml(credit)}</p>` : ''}`;
 }
-function shell(kicker, title, body, previewText, eventNotice = false) {
-  const unsubscribe = eventNotice ? '' : `<br><a href="{{ unsubscribe }}" style="color:${COLORS.ink}">Se désinscrire de la Newsletter</a>`;
-  return `<!doctype html><html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head><body style="margin:0;padding:0;background:${COLORS.paper}"><div style="display:none;max-height:0;overflow:hidden;opacity:0">${escapeHtml(previewText)}</div><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${COLORS.paper}"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="600" cellspacing="0" cellpadding="0" style="width:100%;max-width:600px;background:#FFFDFA"><tr><td style="padding:30px 20px 26px;background:${COLORS.ink};color:#FFFFFF"><a href="${SITE}" style="color:#FFFFFF;text-decoration:none;font:600 24px/1.15 Georgia,serif">Héritage Libanais</a><div style="margin-top:8px;color:#DCE8DF;font:700 11px/1.4 Arial,sans-serif;letter-spacing:.15em;text-transform:uppercase">${eventNotice ? 'Nos rencontres' : 'La Newsletter'}</div></td></tr><tr><td style="padding:30px 20px 34px"><p style="margin:0 0 12px;color:${COLORS.red};font:700 11px/1.4 Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase">${escapeHtml(kicker)}</p><h1 style="margin:0 0 24px;color:${COLORS.ink};font:600 34px/1.12 Georgia,serif">${escapeHtml(title)}</h1>${body}</td></tr><tr><td style="padding:22px 20px;background:${COLORS.mist};color:${COLORS.ink};font:13px/1.6 Arial,sans-serif"><strong>Héritage Libanais</strong><br><a href="${SITE}" style="color:${COLORS.ink}">heritage-libanais.fr</a> · <a href="https://www.instagram.com/heritagelibanais/" style="color:${COLORS.ink}">Instagram</a>${unsubscribe}</td></tr></table></td></tr></table></body></html>`;
+function shell(kicker, title, body, previewText, {eventNotice = false, subscription = true, pictogram} = {}) {
+  const section = eventNotice ? 'Nos rencontres' : 'La Newsletter';
+  const icon = pictogram && Object.hasOwn(EVENT_ICONS, pictogram) ? pictogram : DEFAULT_PICTOGRAM;
+  const unsubscribe = subscription && !eventNotice
+    ? `<br><a href="{{ unsubscribe }}" style="color:${COLORS.ink}">Se désinscrire de la Newsletter</a>`
+    : '';
+  return `<!doctype html>
+<html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head>
+<body style="margin:0;padding:0;background:${COLORS.paper};-webkit-text-size-adjust:100%">
+<div aria-hidden="true" style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px">${escapeHtml(previewText)}</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="${COLORS.paper}"><tr><td align="center" style="padding:24px 12px">
+<!--[if mso]><table role="presentation" width="600" cellspacing="0" cellpadding="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="${COLORS.white}" style="width:100%;max-width:600px">
+<tr><td bgcolor="${COLORS.ink}" style="padding:24px 20px;color:${COLORS.white}">
+  <a href="${SITE}" style="color:${COLORS.white};text-decoration:none;font:600 18px/1.2 Georgia,serif"><img src="${ASSETS}/signature-vert.png" alt="Héritage Libanais" width="112" height="102" style="display:block;border:0;color:${COLORS.white}"></a>
+  <p style="margin:12px 0 0;color:${COLORS.mist};font:700 12px/1.4 Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase">${section}</p>
+</td></tr>
+<tr><td style="padding:24px 20px 32px">
+  <img src="${ASSETS}/${icon}.png" alt="" width="56" height="56" style="display:block;border:0;margin:0 0 16px">
+  <p style="margin:0 0 8px;color:${COLORS.red};font:700 12px/1.4 Arial,sans-serif;letter-spacing:.09em;text-transform:uppercase">${escapeHtml(kicker)}</p>
+  <h1 style="margin:0 0 24px;color:${COLORS.ink};font:600 32px/1.15 Georgia,serif;overflow-wrap:break-word">${escapeHtml(title)}</h1>
+  ${body}
+</td></tr>
+<tr><td bgcolor="${COLORS.mist}" style="padding:20px;color:${COLORS.ink};font:14px/1.6 Arial,sans-serif">
+  <strong>Héritage Libanais</strong><br><a href="${SITE}" style="color:${COLORS.ink}">heritage-libanais.fr</a> · <a href="https://www.instagram.com/heritagelibanais/" style="color:${COLORS.ink}">Instagram</a>${unsubscribe}
+</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table>
+</body></html>`;
 }
 
 export function renderStoryEmail(input) {
@@ -35,9 +66,9 @@ export function renderStoryEmail(input) {
     if (!item?.title || !item?.text) continue;
     parts.push(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 15px;background:${COLORS.mist}"><tr><td style="padding:18px"><h2 style="margin:0 0 8px;color:${COLORS.ink};font:600 22px/1.2 Georgia,serif">${escapeHtml(item.title)}</h2>${paragraph(item.text)}</td></tr></table>`);
   }
-  parts.push(button('Voir le récit', url));
+  parts.push(button('Lire le récit', url));
   if (input.sources) parts.push(`<p style="margin:0;color:#5C675E;font:12px/1.5 Arial,sans-serif">Sources et crédits : ${escapeHtml(input.sources)}</p>`);
-  return { subject: String(input.subject || `À lire · ${title}`).trim(), previewText, html: shell('Récit en images', title, parts.join(''), previewText) };
+  return { subject: String(input.subject || `À lire · ${title}`).trim(), previewText, html: shell('Récit en images', title, parts.join(''), previewText, {pictogram: input.pictogram}) };
 }
 
 export const EVENT_MAILS = Object.freeze({
@@ -56,6 +87,10 @@ export const EVENT_MAILS = Object.freeze({
   confirmation: {
     label: 'Inscription confirmée', kicker: 'Votre inscription est confirmée', audience: 'event_registrants',
     intro: 'Votre inscription à cette rencontre est confirmée. Retrouvez ci-dessous les informations utiles pour votre venue.',
+  },
+  rescheduled: {
+    label: 'Nouvelle date', kicker: 'La date de la rencontre a changé', audience: 'event_registrants',
+    intro: 'La date de la rencontre a changé. Voici la nouvelle date et les informations pratiques pour votre venue.',
   },
   reminder: {
     label: 'Rappel', kicker: 'Rappel de l’événement', audience: 'event_registrants',
@@ -76,22 +111,38 @@ export function renderEventEmail(input) {
   const signupUrl = !eventNotice && input.registrationUrl ? httpsUrl(input.registrationUrl, url) : null;
   const previewText = String(input.previewText || (eventNotice && input.purpose !== 'reminder' ? input.intro : `${input.date}${input.city ? ` · ${input.city}` : ''}`)).trim();
   const details = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0 0">${row('Date', input.date)}${row('Horaire', input.time)}${row('Lieu', input.venue)}${row('Ville', input.city)}${row('Tarif', input.price)}</table>`;
-  const body = image(input.imageUrl, input.imageAlt || title, input.imageCredit) + paragraph(input.intro) + (input.past ? '' : details) + button(signupUrl ? 'S’inscrire' : 'Voir l’évènement', signupUrl || url) + (input.practicalNote ? paragraph(input.practicalNote) : '');
-  return { subject: String(input.subject || `${model.label} · ${title} · ${input.date}`).trim(), previewText, html: shell(model.kicker, title, body, previewText, eventNotice) };
+  const note = input.practicalNote ? paragraph(input.practicalNote) : '';
+  const cover = image(input.imageUrl, input.imageAlt || title, input.imageCredit);
+  const action = button(signupUrl ? 'S’inscrire' : 'Voir l’évènement', signupUrl || url);
+  const body = paragraph(input.intro) + (input.past ? '' : details) + note + action + cover;
+  return { subject: String(input.subject || `${model.label} · ${title} · ${input.date}`).trim(), previewText, html: shell(model.kicker, title, body, previewText, {eventNotice, pictogram: input.pictogram}) };
 }
 
 export function renderWelcomeTemplate() {
   const storyImage = '{% if params.STORY_IMAGE_URL %}<img src="{{ params.STORY_IMAGE_URL }}" alt="{{ params.STORY_IMAGE_ALT }}" width="560" style="display:block;width:100%;height:auto;border:0">{% endif %}';
-  const story = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:26px 0;background:${COLORS.mist}"><tr><td style="padding:20px"><p style="margin:0 0 7px;color:${COLORS.red};font:700 11px Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase">Le dernier récit</p><h2 style="margin:0;color:${COLORS.ink};font:600 23px/1.2 Georgia,serif">{{ params.STORY_TITLE }}</h2></td></tr><tr><td>${storyImage}</td></tr></table>${button('Lire le récit', '{{ params.STORY_URL }}')}`;
+  const story = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:26px 0;background:${COLORS.mist}"><tr><td style="padding:20px"><p style="margin:0 0 7px;color:${COLORS.red};font:700 11px Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase">Le récit à la une</p><h2 style="margin:0;color:${COLORS.ink};font:600 23px/1.2 Georgia,serif">{{ params.STORY_TITLE }}</h2></td></tr><tr><td>${storyImage}</td></tr></table>${button('Lire le récit', '{{ params.STORY_URL }}')}`;
   const event = `{% if params.EVENT_URL %}<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:28px 0 0;border-top:1px solid #C7CEC3"><tr><td style="padding:20px 0 0"><p style="margin:0 0 7px;color:${COLORS.red};font:700 11px Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase">À venir</p><h2 style="margin:0 0 9px;color:${COLORS.ink};font:600 23px/1.2 Georgia,serif">{{ params.EVENT_TITLE }}</h2><p style="margin:0;color:${COLORS.ink};font:15px/1.5 Arial,sans-serif">{{ params.EVENT_DATE }}</p>${button('Voir l’évènement', '{{ params.EVENT_URL }}')}</td></tr></table>{% endif %}`;
-  const body = paragraph('Merci d’avoir confirmé votre inscription à La Newsletter Héritage Libanais. Vous recevrez nos nouveaux récits et les annonces de rencontres.') + paragraph('Pour commencer, voici le récit le plus récent publié sur notre site.') + story + event;
+  const body = paragraph('Merci de vous être inscrit à la Newsletter Héritage Libanais. Vous recevrez nos nouveaux récits et les annonces de rencontres.') + paragraph('Pour commencer, voici le récit à la une sur notre site.') + story + event;
   return {subject:'Bienvenue dans La Newsletter · Héritage Libanais',html:shell('Bienvenue', 'Une histoire à recevoir.', body, 'Votre inscription est confirmée. Découvrez notre dernier récit.')};
+}
+
+export function renderRegistrationTemplate() {
+  const placeholderUrl = SITE + '/brevo-event-url/';
+  const {html}=renderEventEmail({
+    purpose:'confirmation',
+    title:'{{ params.EVENT_TITLE }}',
+    intro:EVENT_MAILS.confirmation.intro,
+    date:'{{ params.EVENT_DATE }}',
+    venue:'{{ params.EVENT_VENUE }}',
+    url:placeholderUrl,
+  });
+  return html.replaceAll(placeholderUrl,'{{ params.EVENT_URL }}');
 }
 
 export function renderAutomationPreview(kind) {
   if (kind === 'welcome') return {
     subject: 'Bienvenue dans La Newsletter · Héritage Libanais',
-    html: shell('Bienvenue', 'Une histoire à recevoir.', paragraph('Merci d’avoir confirmé votre inscription à La Newsletter Héritage Libanais. Vous recevrez nos nouveaux récits et les annonces de rencontres.') + button('Découvrir les récits', SITE + '/recits/'), 'Votre inscription est confirmée.'),
+    html: shell('Bienvenue', 'Une histoire à recevoir.', paragraph('Merci de vous être inscrit à la Newsletter Héritage Libanais. Vous recevrez nos nouveaux récits et les annonces de rencontres.') + button('Découvrir les récits', SITE + '/recits/'), 'Votre inscription est confirmée.'),
   };
   if (kind === 'registration') return renderEventEmail({
     purpose: 'confirmation',

@@ -29,7 +29,7 @@ export function parsePublishedPosts(posts,now=Date.now(),{includePastEvents=fals
     const url=publishedUrl(post?.link),title=plain(post?.title?.rendered);
     if(!type||!url||!title||!Number.isSafeInteger(post?.id))return [];
     let eventDate='',date='';
-    let registrationSource,registrationUrl,past;
+    let registrationSource,registrationUrl,past,venue;
     if(type==='evenement'){
       const match=html.match(/<time\b[^>]*datetime=["']([^"']+)["']/i);
       eventDate=match?.[1]||'';
@@ -50,11 +50,13 @@ export function parsePublishedPosts(posts,now=Date.now(),{includePastEvents=fals
           || html.match(/class=["'][^"']*event-practical[^"']*["'][^>]*>[\s\S]*?(https:\/\/[^<"'\s]+)/i);
         registrationUrl = link?.[1] ? decode(link[1]) : undefined;
       }
+      venue=plain(html.match(/<\/time>\s*<p(?:\s[^>]*)?>([\s\S]*?)<\/p>/i)?.[1]).slice(0,240);
       date=new Intl.DateTimeFormat('fr-FR',{dateStyle:'long',timeStyle:'short',timeZone:'Europe/Paris'}).format(timestamp);
     }
     const introMatch=html.match(/class=["'][^"']*(?:new-slide-copy|event-story-copy)[^"']*["'][^>]*>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/i);
     const intro=plain(introMatch?.[1]||'').slice(0,600);
-    return [{id:post.id,type,title,url,publishedAt:post.date||'',intro,eventDate,date,...(type === 'evenement' ? {past,registrationSource,registrationUrl} : {}),...publicationImage(html)}];
+    const pictogram = type === 'evenement' ? html.match(/\bstudio-event-icon-([a-z0-9-]+)(?=["'\s])/i)?.[1] : undefined;
+    return [{id:post.id,type,title,url,publishedAt:post.date||'',intro,eventDate,date,...(type === 'evenement' ? {past,registrationSource,registrationUrl,pictogram,venue} : {}),...publicationImage(html)}];
   }).sort((a,b)=>b.publishedAt.localeCompare(a.publishedAt));
 }
 export async function fetchPublishedContent(fetchImpl=fetch,{includePastEvents=false}={}){

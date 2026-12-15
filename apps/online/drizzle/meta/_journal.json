@@ -64,6 +64,20 @@
       "when": 1797266599183,
       "tag": "0008_studio_story_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797284183753,
+      "tag": "0009_mailing_flow_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797286498997,
+      "tag": "0010_mailing_flow_cancellations",
+      "breakpoints": true
     }
   ]
 }
