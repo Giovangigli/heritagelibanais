@@ -66,7 +66,7 @@ export function renderStoryEmail(input) {
     if (!item?.title || !item?.text) continue;
     parts.push(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 15px;background:${COLORS.mist}"><tr><td style="padding:18px"><h2 style="margin:0 0 8px;color:${COLORS.ink};font:600 22px/1.2 Georgia,serif">${escapeHtml(item.title)}</h2>${paragraph(item.text)}</td></tr></table>`);
   }
-  parts.push(button('Voir le récit', url));
+  parts.push(button('Lire le récit', url));
   if (input.sources) parts.push(`<p style="margin:0;color:#5C675E;font:12px/1.5 Arial,sans-serif">Sources et crédits : ${escapeHtml(input.sources)}</p>`);
   return { subject: String(input.subject || `À lire · ${title}`).trim(), previewText, html: shell('Récit en images', title, parts.join(''), previewText, {pictogram: input.pictogram}) };
 }
@@ -87,6 +87,10 @@ export const EVENT_MAILS = Object.freeze({
   confirmation: {
     label: 'Inscription confirmée', kicker: 'Votre inscription est confirmée', audience: 'event_registrants',
     intro: 'Votre inscription à cette rencontre est confirmée. Retrouvez ci-dessous les informations utiles pour votre venue.',
+  },
+  rescheduled: {
+    label: 'Nouvelle date', kicker: 'La date de la rencontre a changé', audience: 'event_registrants',
+    intro: 'La date de la rencontre a changé. Voici la nouvelle date et les informations pratiques pour votre venue.',
   },
   reminder: {
     label: 'Rappel', kicker: 'Rappel de l’événement', audience: 'event_registrants',
@@ -120,6 +124,19 @@ export function renderWelcomeTemplate() {
   const event = `{% if params.EVENT_URL %}<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:28px 0 0;border-top:1px solid #C7CEC3"><tr><td style="padding:20px 0 0"><p style="margin:0 0 7px;color:${COLORS.red};font:700 11px Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase">À venir</p><h2 style="margin:0 0 9px;color:${COLORS.ink};font:600 23px/1.2 Georgia,serif">{{ params.EVENT_TITLE }}</h2><p style="margin:0;color:${COLORS.ink};font:15px/1.5 Arial,sans-serif">{{ params.EVENT_DATE }}</p>${button('Voir l’évènement', '{{ params.EVENT_URL }}')}</td></tr></table>{% endif %}`;
   const body = paragraph('Merci de vous être inscrit à la Newsletter Héritage Libanais. Vous recevrez nos nouveaux récits et les annonces de rencontres.') + paragraph('Pour commencer, voici le récit à la une sur notre site.') + story + event;
   return {subject:'Bienvenue dans La Newsletter · Héritage Libanais',html:shell('Bienvenue', 'Une histoire à recevoir.', body, 'Votre inscription est confirmée. Découvrez notre dernier récit.')};
+}
+
+export function renderRegistrationTemplate() {
+  const placeholderUrl = SITE + '/brevo-event-url/';
+  const {html}=renderEventEmail({
+    purpose:'confirmation',
+    title:'{{ params.EVENT_TITLE }}',
+    intro:EVENT_MAILS.confirmation.intro,
+    date:'{{ params.EVENT_DATE }}',
+    venue:'{{ params.EVENT_VENUE }}',
+    url:placeholderUrl,
+  });
+  return html.replaceAll(placeholderUrl,'{{ params.EVENT_URL }}');
 }
 
 export function renderAutomationPreview(kind) {

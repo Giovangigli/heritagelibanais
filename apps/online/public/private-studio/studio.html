@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Studio privé · Héritage Libanais</title>
-  <link rel="stylesheet" href="studio-workbench.css">
+  <link rel="stylesheet" href="studio-workbench.css?v=calendrier-envois">
   <link rel="stylesheet" href="studio-preview.css?v=gabarits-v1">
-  <script type="module" src="studio-workbench.js"></script>
+  <script type="module" src="studio-workbench.js?v=calendrier-envois"></script>
 </head>
 <body>
   <a class="skip" href="#main">Aller au dossier</a>
@@ -243,8 +243,19 @@
         <p>Maquettes à prévisualiser. Les déclencheurs et la livraison restent à vérifier.</p>
         <label>Modèle <select id="mailing-automation-template"><option value="welcome">Bienvenue dans La Newsletter</option><option value="registration">Confirmation d’inscription à un événement</option><option value="unsubscribe">Confirmation de désinscription de La Newsletter</option></select></label>
         <button id="mailing-automation-preview" type="button" class="button secondary">Prévisualiser le modèle</button>
+        <a id="mailing-registration-template" class="button secondary" href="/api/mailing/registration-template" hidden>Télécharger le modèle Brevo</a>
         <p id="mailing-automation-subject" role="status"></p>
         <iframe id="mailing-automation-frame" title="Aperçu du modèle automatique" sandbox hidden width="100%" height="520"></iframe>
+      </details>
+      <details id="mailing-flow-settings" class="mailing-card">
+        <summary>Régler les flux d’e-mails</summary>
+        <p class="hint">Les délais s’appliquent aux étapes encore à envoyer. Saisissez 0 pour désactiver une étape facultative.</p>
+        <form id="mailing-flow-form" hidden>
+          <div id="mailing-flow-fields" class="mailing-flow-fields"></div>
+          <button type="submit" class="button secondary">Enregistrer les délais</button>
+        </form>
+        <p id="mailing-flow-settings-status" class="hint" role="status"></p>
+        <p class="hint">La bienvenue est déclenchée par le formulaire Newsletter de WordPress via le modèle Brevo nº 5. La confirmation individuelle dépend du système d’inscription de l’événement.</p>
       </details>
       <div id="mailing-connection" class="mailing-card">
         <h3>Connexion à Brevo</h3><p id="mailing-connection-status" class="hint" role="status">Vérification de la connexion…</p>
@@ -254,6 +265,31 @@
       <div class="mailing-card">
         <div class="mailing-card-head"><h3>1. Publication</h3><button id="mailing-refresh" type="button" class="button secondary">Actualiser les publications</button></div>
         <label>Récit ou événement publié <select id="mailing-post"><option value="">Chargement des publications…</option></select></label>
+        <section id="mailing-flow-section" class="mailing-flow" aria-labelledby="mailing-flow-title" hidden>
+          <div class="mailing-flow-heading">
+            <div>
+              <h4 id="mailing-flow-title">Calendrier des envois</h4>
+              <p class="hint">Les e-mails restent à envoyer manuellement.</p>
+            </div>
+            <div class="mailing-flow-tools">
+              <button type="button" class="button secondary" id="mailing-flow-edit">Régler les délais</button>
+              <button type="button" class="button secondary" id="mailing-flow-refresh">Actualiser</button>
+            </div>
+          </div>
+          <div id="mailing-flow-next" class="mailing-flow-next"></div>
+          <details id="mailing-flow-history" class="mailing-flow-history" hidden>
+            <summary>Historique et autres e-mails</summary>
+            <div id="mailing-flow-steps"></div>
+          </details>
+          <p id="mailing-flow-status" class="hint" tabindex="-1" role="status"></p>
+          <div id="mailing-flow-selection" class="mailing-flow-selection" hidden>
+            <div>
+              <strong id="mailing-flow-selected" hidden></strong>
+              <label id="mailing-flow-open-field" class="confirmation" hidden><input type="checkbox" id="mailing-flow-open"> Les inscriptions sont ouvertes et il reste des places.</label>
+            </div>
+            <button id="mailing-flow-clear" type="button" class="button secondary" hidden>Revenir à l’envoi libre</button>
+          </div>
+        </section>
         <label id="mailing-purpose-field" hidden>Mail à envoyer
           <select id="mailing-purpose">
             <option value="invitation">Invitation à l’événement</option>
@@ -294,7 +330,7 @@
         <p id="mailing-quota-note" class="hint">Le Studio programme jusqu’à 250 e-mails par jour, à 10 h, à partir du lendemain.</p>
         <button id="mailing-preview" type="button" class="button secondary">Actualiser l’aperçu du mail</button>
         <p id="mailing-preview-status" class="hint" role="status"></p>
-        <div id="mailing-preview-panel" hidden><p><strong>Objet :</strong> <span id="mailing-subject"></span></p><p><strong>Aperçu :</strong> <span id="mailing-preheader"></span></p><iframe id="mailing-preview-frame" title="Aperçu de la Newsletter" sandbox=""></iframe></div>
+        <div id="mailing-preview-panel" tabindex="-1" hidden><p><strong>Objet :</strong> <span id="mailing-subject"></span></p><p><strong>Aperçu :</strong> <span id="mailing-preheader"></span></p><iframe id="mailing-preview-frame" title="Aperçu de la Newsletter" sandbox=""></iframe></div>
       </div>
       <div class="mailing-card">
         <h3 id="mailing-send-title">3. Programmer l’envoi</h3><label id="mailing-confirmation" class="confirmation"><input id="mailing-confirm" type="checkbox"> <span id="mailing-confirm-label">J’ai relu le contenu, le lien et les destinataires. Je veux programmer cet envoi dans Brevo.</span></label>
