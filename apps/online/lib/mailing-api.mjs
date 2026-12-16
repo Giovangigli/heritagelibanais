@@ -1,7 +1,7 @@
 import {DEFAULT_FLOW_RULES,FLOW_FIELDS,publicationFlow,validateFlowRules} from './mailing-flows.mjs';
 import {listEventRegistrations} from './event-registrations.mjs';
 import {fetchPublishedContent} from './mailing-content.mjs';
-import {renderStoryEmail,renderEventEmail,renderAutomationPreview,renderRegistrationTemplate,EVENT_MAILS} from './brevo-email.mjs';
+import {composeMail,renderAutomationPreview,renderRegistrationTemplate,EVENT_MAILS} from './brevo-email.mjs';
 
 const BREVO='https://api.brevo.com/v3';
 const ORGANIZATION='6ae79b0ecddd8ac19c05da12';
@@ -233,15 +233,7 @@ async function resolvedEmail(input,fetchImpl,flow,publication){
     throw failure('Ces destinataires sont incompatibles avec le modèle choisi.');
   }
   if(kind!=='newsletter'&&post.registrationSource==='none')throw failure('Cet événement ne propose pas d’inscription.');
-  const flowIntro={
-    last_call:'Les inscriptions se terminent bientôt. Retrouvez les horaires, le lieu et les modalités d’inscription sur le site.',
-    preparation:'Retrouvez les informations et les consignes utiles pour préparer votre venue à la rencontre.',
-    last_reminder:'Nous vous attendons demain. Retrouvez ici le lieu, les horaires et les informations pratiques.',
-  }[flow?.id];
-  const defaultIntro=flowIntro || (isEvent && purpose==='invitation' ? post.intro : '') || (isEvent ? model.intro : post.intro || 'Découvrez notre nouveau récit sur le site d’Héritage Libanais.');
-  const intro=input.intro?.trim()||defaultIntro;
-  const common={title:post.title,intro,url:post.url,imageUrl:post.imageUrl,imageAlt:post.imageAlt,subject:input.subject?.trim(),previewText:input.previewText?.trim()};
-  const email=isEvent?renderEventEmail({...common,date:post.date,past:post.past,venue:post.venue,registrationUrl:post.registrationUrl,pictogram:post.pictogram,purpose}):renderStoryEmail(common);
+  const {email,intro}=composeMail(post,input,flow);
   return {post,email,purpose,intro,kind,flow};
 }
 
@@ -330,8 +322,12 @@ async function currentFlow(db,workspaceId,post,ownJobId){
     db.prepare('SELECT step_id FROM studio_mailing_flow_cancellations WHERE workspace_id = ? AND post_id = ?')
       .bind(workspaceId,post.id).all(),
   ]);
-  const jobs=rows.results.map(row=>JSON.parse(row.state_json)).filter(job=>job.id!==ownJobId&&job.status!=='not_sent');
-  const cancelled=new Set(cancellations.results.map(row=>row.step_id));
+  return stepsForPost(post,settings,rows.results.map(row=>JSON.parse(row.state_json)).filter(job=>job.id!==ownJobId),cancellations.results);
+}
+
+function stepsForPost(post,settings,history,cancellations){
+  const jobs=history.filter(job=>job.status!=='not_sent');
+  const cancelled=new Set(cancellations.map(row=>row.step_id));
   return publicationFlow(post,settings.rules,jobs).map(step=>{
     if(cancelled.has(step.id)&&!['review','submitted'].includes(step.status)){
       return {...step,status:'cancelled',detail:'Retiré du calendrier.',revision:settings.revision};
@@ -368,7 +364,26 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
   const connectionKey=()=>serverKey||storedKey(db,env,workspaceUserId,decryptToken);
   if(path==='/api/mailing/content'&&request.method==='GET'){
     const includePastEvents=new URL(request.url).searchParams.get('includePastEvents')==='1';
-    return json({posts:await fetchPublishedContent(fetchImpl,{includePastEvents})});
+    const posts=await fetchPublishedContent(fetchImpl,{includePastEvents});
+    if(!new URL(request.url).searchParams.has('calendar'))return json({posts});
+    const [settings,history,cancellations]=await Promise.all([
+      flowSettings(db,workspaceUserId),
+      db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE user_id = ? ORDER BY created_at DESC').bind(workspaceUserId).all(),
+      db.prepare('SELECT post_id,step_id FROM studio_mailing_flow_cancellations WHERE workspace_id = ?').bind(workspaceUserId).all(),
+    ]);
+    const jobs=history.results.map(row=>JSON.parse(row.state_json));
+    const calendar=posts.map(post=>({
+      postId:post.id,
+      steps:stepsForPost(post,settings,jobs.filter(job=>job.postId===post.id),
+        cancellations.results.filter(row=>row.post_id===post.id)),
+    }));
+    const scheduled=jobs.filter(job=>['scheduled','submitted'].includes(job.status)).flatMap(job=>{
+      const dates=job.batches?.map(batch=>batch.scheduledAt).filter(Boolean);
+      return (dates?.length?dates:[job.submittedAt||job.createdAt]).map(at=>({
+        at,title:job.title,step:job.flowStep,purpose:job.purpose,status:job.status,
+      }));
+    });
+    return json({posts,calendar,scheduled});
   }
   if(path==='/api/mailing/flow-settings'){
     if(request.method==='GET'){

@@ -229,7 +229,25 @@
       <div class="mailing-card"><h3>Reel</h3><p>En préparation</p></div>
     </section>
     <section id="mailing-view" class="mailing-view" aria-labelledby="mailing-title" hidden>
-      <div class="panel-head"><p class="eyebrow">La Newsletter / Diffusion</p><h2 id="mailing-title">Préparer un envoi</h2><p>Choisissez une publication et un modèle, puis personnalisez le mail avant de programmer son envoi.</p></div>
+      <div class="panel-head"><p class="eyebrow">Mailing</p><h2 id="mailing-title">Calendrier partagé</h2></div>
+      <nav class="mail-nav" aria-label="Mailing">
+        <button type="button" class="studio-tab active" id="mail-agenda-tab" aria-current="page">Calendrier</button>
+        <button type="button" class="studio-tab" id="mail-editor-tab">Préparer un envoi</button>
+        <button type="button" class="studio-tab" id="mail-settings-tab">Réglages</button>
+      </nav>
+      <section id="mail-agenda">
+        <div class="mailing-card-head"><p class="hint">Tous les récits et événements · Heure de Paris<br>Les dates proposées nécessitent une validation manuelle.</p>
+        <button class="button secondary" id="mail-reload" type="button">Actualiser</button></div>
+        <p id="mail-calendar-status" role="status"></p>
+        <div id="mail-days"></div>
+      </section>
+      <section id="mail-settings" hidden>
+      <details class="mailing-card" id="mail-library">
+        <summary>Modèles des envois</summary>
+        <label>Modèle <select id="mail-model"></select></label>
+        <p class="hint">Exemple fictif. Personnalisez le texte depuis le calendrier.</p>
+        <iframe id="mail-model-frame" title="Exemple du modèle" sandbox></iframe>
+      </details>
       <details id="mailing-automation" class="mailing-card">
         <summary>Modèles d’e-mails automatiques</summary>
         <p>Maquettes à prévisualiser. Les déclencheurs et la livraison restent à vérifier.</p>
@@ -254,10 +272,14 @@
         <details id="mailing-setup" hidden><summary>Gérer la connexion Brevo</summary><p class="hint">Réglage administrateur. Renseignez une fois la clé API v3 réservée au Studio. La clé est chiffrée côté serveur.</p><label>Clé API v3 Brevo <input id="mailing-api-key" type="password" autocomplete="new-password" placeholder="Clé API v3"></label><button id="mailing-connect" type="button" class="button secondary">Vérifier et enregistrer</button></details>
         <button id="mailing-recheck" type="button" class="button secondary">Vérifier la connexion</button>
       </div>
+      </section>
+      <section id="mail-editor" hidden>
       <div class="mailing-card">
         <div class="mailing-card-head"><h3>1. Publication</h3><button id="mailing-refresh" type="button" class="button secondary">Actualiser les publications</button></div>
         <label>Récit ou événement publié <select id="mailing-post"><option value="">Chargement des publications…</option></select></label>
         <section id="mailing-flow-section" class="mailing-flow" aria-labelledby="mailing-flow-title" hidden>
+          <details id="mail-other-steps">
+          <summary>Autres envois et historique de cette publication</summary>
           <div class="mailing-flow-heading">
             <div>
               <h4 id="mailing-flow-title">Calendrier des envois</h4>
@@ -272,6 +294,7 @@
           <details id="mailing-flow-history" class="mailing-flow-history" hidden>
             <summary>Historique et autres e-mails</summary>
             <div id="mailing-flow-steps"></div>
+          </details>
           </details>
           <p id="mailing-flow-status" class="hint" tabindex="-1" role="status"></p>
           <div id="mailing-flow-selection" class="mailing-flow-selection" hidden>
@@ -301,9 +324,16 @@
           <label class="confirmation"><input id="mailing-external-complete" type="checkbox"> J’ai vérifié la liste complète, y compris si elle est vide.</label>
         </div>
         <p id="mailing-post-note" class="hint" role="status"></p>
+        <h3>Personnaliser ce mail</h3>
+        <p class="hint">Les modifications restent sur cet appareil et ne changent pas le modèle.</p>
         <label>Objet de l’e-mail <input id="mailing-subject-input" type="text" maxlength="160" placeholder="À lire · …"></label>
         <label>Texte d’aperçu <input id="mailing-preheader-input" type="text" maxlength="220" placeholder="Une phrase visible dans la boîte de réception"></label>
         <label>Introduction de l’e-mail <textarea id="mailing-intro" rows="4" maxlength="1200" placeholder="Présentez ce récit ou cet événement en quelques phrases."></textarea></label>
+        <button type="button" class="button secondary" id="mail-reset">Rétablir le modèle</button>
+        <button id="mailing-preview" type="button" class="button secondary">Actualiser l’aperçu du mail</button>
+        <p id="mailing-preview-status" class="hint" role="status"></p>
+        <div id="mailing-preview-panel" tabindex="-1" hidden><p><strong>Objet :</strong> <span id="mailing-subject"></span></p><p><strong>Aperçu :</strong> <span id="mailing-preheader"></span></p><iframe id="mailing-preview-frame" title="Aperçu de la Newsletter" sandbox=""></iframe></div>
+
       </div>
       <div class="mailing-card">
         <h3>2. Destinataires et aperçu</h3>
@@ -320,15 +350,13 @@
           <p id="mailing-sync-status" class="hint" role="status">La liste Brevo est réservée aux inscriptions à cet événement.</p>
         </div>
         <p id="mailing-quota-note" class="hint">Le Studio programme jusqu’à 250 e-mails par jour, à 10 h, à partir du lendemain.</p>
-        <button id="mailing-preview" type="button" class="button secondary">Actualiser l’aperçu du mail</button>
-        <p id="mailing-preview-status" class="hint" role="status"></p>
-        <div id="mailing-preview-panel" tabindex="-1" hidden><p><strong>Objet :</strong> <span id="mailing-subject"></span></p><p><strong>Aperçu :</strong> <span id="mailing-preheader"></span></p><iframe id="mailing-preview-frame" title="Aperçu de la Newsletter" sandbox=""></iframe></div>
       </div>
       <div class="mailing-card">
         <h3 id="mailing-send-title">3. Programmer l’envoi</h3><label id="mailing-confirmation" class="confirmation"><input id="mailing-confirm" type="checkbox"> <span id="mailing-confirm-label">J’ai relu le contenu, le lien et les destinataires. Je veux programmer cet envoi dans Brevo.</span></label>
         <button id="mailing-send" type="button" class="button primary" disabled>Programmer dans Brevo</button><p id="mailing-send-status" class="hint" role="status"></p>
         <div id="mailing-job" class="mailing-job" hidden></div>
       </div>
+      </section>
     </section>
   </main>
 </body>

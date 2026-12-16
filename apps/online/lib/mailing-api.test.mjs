@@ -533,3 +533,23 @@ test('the Brevo registration export uses the WordPress parameters and requires o
   }
   assert.doesNotMatch(html,/brevo-event-url/);
 });
+
+test('the calendar shares dates and cancellations within the workspace without exposing job data',async()=>{
+  const {db,sql}=database();
+  const fetchImpl=async()=>Response.json(published);
+  sql.prepare('INSERT INTO studio_mailing_flow_cancellations VALUES (?,?,?,?,?)').run('owner',12,'story','2026-01-01','owner');
+  const at='2026-01-02T09:00:00Z';
+  for(const user of ['owner','editor']){
+    const job={postId:12,title:user,status:'scheduled',purpose:'announcement',batches:[{scheduledAt:at}],actorUserId:'private'};
+    sql.prepare('INSERT INTO studio_mailing_jobs VALUES (?,?,?,?,?,?,?)').run(user,user,user,'hash',JSON.stringify(job),at,at);
+  }
+  const route='content?includePastEvents=1&calendar=1';
+  const shared=await (await call(route,{db,fetchImpl})).json();
+  assert.equal(shared.calendar.find(item=>item.postId===12).steps[0].status,'submitted');
+  assert.deepEqual(shared.scheduled,[{at,title:'owner',purpose:'announcement',status:'scheduled'}]);
+  sql.exec('DELETE FROM studio_mailing_jobs');
+  const cancelled=await (await call(route,{db,fetchImpl})).json();
+  assert.equal(cancelled.calendar.find(item=>item.postId===12).steps[0].status,'cancelled');
+  const personal=await (await call(route,{db,fetchImpl,access:personalAccess})).json();
+  assert.equal(personal.calendar.find(item=>item.postId===12).steps[0].status,'ready');
+});
