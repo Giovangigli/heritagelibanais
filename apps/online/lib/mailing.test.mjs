@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parsePublishedPosts} from './mailing-content.mjs';
+import {fetchPublishedContent, parsePublishedPosts} from './mailing-content.mjs';
 import {nextParisMorning} from './mailing-api.mjs';
 import {renderEventEmail, renderWelcomeTemplate} from './brevo-email.mjs';
 
@@ -53,4 +53,28 @@ test('two Paris mornings stay at 10:00 when daylight saving time changes',()=>{
   assert.equal(nextParisMorning(1,new Date('2026-03-28T12:00:00Z')),'2026-03-29T08:00:00.000Z');
   assert.equal(nextParisMorning(2,new Date('2026-03-28T12:00:00Z')),'2026-03-30T08:00:00.000Z');
   assert.equal(nextParisMorning(1,new Date('2026-10-24T12:00:00Z')),'2026-10-25T09:00:00.000Z');
+});
+
+test('Mailing reads the fresh WordPress catalog and retains native registration and venue', async () => {
+  const post = {
+    id: 209,
+    date: '2098-12-16T22:00:00',
+    link: 'https://heritage-libanais.fr/evenement-de-recette/',
+    title: {rendered: 'Rencontre de recette'},
+    content: {rendered: `<article class="studio-event-page studio-wordpress-registration">
+      <header class="event-hero"><p><time datetime="2099-01-23T18:00:00+01:00">23 janvier</time></p>
+      <p>Lieu fictif</p></header><dl><div><dt>Lieu</dt><dd>Lieu fictif</dd></div></dl></article>`},
+  };
+  let freshPosts = [];
+  const fetchCatalog = async (_url, options) => {
+    assert.equal(options.cache, 'no-store');
+    return Response.json(freshPosts);
+  };
+  assert.deepEqual(await fetchPublishedContent(fetchCatalog), []);
+  freshPosts = [post];
+  const [event] = await fetchPublishedContent(fetchCatalog);
+  assert.equal(event.id, post.id);
+  assert.equal(event.venue, 'Lieu fictif');
+  assert.equal(event.registrationSource, 'wordpress');
+  assert.equal(event.registrationUrl, post.link + '#inscription');
 });
