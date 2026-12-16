@@ -136,6 +136,7 @@ async function refreshPublicationList(){
             const response=await fetch('/api/publication/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({postId:post.post_id,revision:cloudRevision})});
             const result=await response.json();if(!response.ok)throw new Error(result.error||'La restauration a échoué.');
             if(result.state){state=result.state;cloudRevision=result.revision;localStorage.setItem(storageKey,JSON.stringify(state));localStorage.setItem(storageKey+'-revision',String(cloudRevision));render();}
+            mailingLoaded = false;
             await refreshPublicationList();feedback('Publication restaurée sur WordPress.');
           }catch(error){feedback(error.message,true);}
         });item.append(button);
@@ -1451,6 +1452,7 @@ $('validate').addEventListener('click', async () => {
       localStorage.removeItem(storageKey+'-pending');
     }
     render();
+    mailingLoaded = false;
     void refreshPublicationList();
     feedback(updating ? 'Publication mise à jour.' : 'Publié sur le site.');
     focusStep('validation-title');
@@ -1485,6 +1487,7 @@ async function trashPublication(postId){
       localStorage.setItem(storageKey,JSON.stringify(state));localStorage.setItem(storageKey+'-revision',String(cloudRevision));localStorage.removeItem(storageKey+'-pending');
       render();
     }
+    mailingLoaded = false;
     await refreshPublicationList();feedback('Publication placée dans la corbeille WordPress.');
   }catch(error){feedback(error.message,true);}finally{$('wordpress-trash').disabled=false;}
 }
@@ -1973,7 +1976,7 @@ function mailingTab(name){
     tab.classList.toggle('active',selected);
     if(selected)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current');
   }
-  if(mailing&&(!mailingLoaded||!$('mail-agenda').hidden)){mailingLoaded=true;mailingRefresh();}
+  if(mailing&&(!mailingLoaded||!$('mail-agenda').hidden))void mailingRefresh();
 }
 async function mailingJson(path,options={}){
   const response=await fetch(path,{...options,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
@@ -2131,6 +2134,7 @@ async function mailingRefresh(){
     const result=await mailingJson('/api/mailing/content?includePastEvents=1&calendar=1',{cache:'no-store',signal:AbortSignal.timeout(12000)});
     if(request!==mailingCatalogueRequest)return;
     mailingPosts=result.posts||[];
+    mailingLoaded = true;
     const preferred=$('mailing-post').value||selectedMailing.postId||'';
     select.replaceChildren(new Option('Choisir une publication',''));
     const groups=[
