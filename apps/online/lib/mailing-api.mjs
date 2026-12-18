@@ -482,7 +482,9 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
       try{
         return {...item,count:await registrationCount(post,{db,workspaceUserId,listWordPressRegistrations})};
       }catch{
-        return {...item,error:'Le nombre d’inscrits n’est pas disponible. Vérifiez la connexion WordPress.'};
+        return {...item,error:post.registrationSource==='wordpress'
+          ? 'Nombre d’inscrits indisponible. Vérifiez la connexion WordPress.'
+          : 'Nombre d’inscrits indisponible. Vérifiez le stockage du Studio.'};
       }
     }));
     return json({events,canExport:role==='owner'});
