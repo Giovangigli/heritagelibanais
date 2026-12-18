@@ -50,7 +50,9 @@ export function parsePublishedPosts(posts,now=Date.now(),{includePastEvents=fals
           || html.match(/class=["'][^"']*event-practical[^"']*["'][^>]*>[\s\S]*?(https:\/\/[^<"'\s]+)/i);
         registrationUrl = link?.[1] ? decode(link[1]) : undefined;
       }
-      venue=plain(html.match(/<\/time>\s*<p(?:\s[^>]*)?>([\s\S]*?)<\/p>/i)?.[1]).slice(0,240);
+      const venueMatch = html.match(/<dt>Lieu<\/dt>\s*<dd>([\s\S]*?)<\/dd>/i)
+        || html.match(/<\/time>\s*<p(?:\s[^>]*)?>([\s\S]*?)<\/p>/i);
+      venue = plain(venueMatch?.[1]).slice(0,240);
       date=new Intl.DateTimeFormat('fr-FR',{dateStyle:'long',timeStyle:'short',timeZone:'Europe/Paris'}).format(timestamp);
     }
     const introMatch=html.match(/class=["'][^"']*(?:new-slide-copy|event-story-copy)[^"']*["'][^>]*>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/i);
@@ -60,7 +62,7 @@ export function parsePublishedPosts(posts,now=Date.now(),{includePastEvents=fals
   }).sort((a,b)=>b.publishedAt.localeCompare(a.publishedAt));
 }
 export async function fetchPublishedContent(fetchImpl=fetch,{includePastEvents=false}={}){
-  const response=await fetchImpl(POSTS_URL,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
+  const response=await fetchImpl(POSTS_URL,{cache:'no-store',headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
   if(!response.ok)throw new Error('Le catalogue du site est momentanément indisponible.');
   const now = Date.now();
   const posts = parsePublishedPosts(await response.json(), now, {includePastEvents});
