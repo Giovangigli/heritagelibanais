@@ -245,6 +245,25 @@ async function registrationPage(post,afterEmail,{db,workspaceUserId,listWordPres
   return listEventRegistrations(db,{workspaceId:workspaceUserId,eventPostId:post.id,afterEmail,limit:500});
 }
 
+// Count in the canonical event store; do not infer attendance from a Brevo mailing list.
+async function registrationCount(post,{db,workspaceUserId,listWordPressRegistrations}){
+  if(post.registrationSource==='studio'){
+    const row=await db.prepare(
+      'SELECT COUNT(*) AS total FROM studio_event_registrations WHERE workspace_id = ? AND event_post_id = ?'
+    ).bind(workspaceUserId,post.id).first();
+    return Number(row?.total??0);
+  }
+  let count=0,afterEmail='';
+  for(;;){
+    const rows=await registrationPage(post,afterEmail,{db,workspaceUserId,listWordPressRegistrations});
+    count+=rows.length;
+    if(rows.length<500)return count;
+    const cursor=rows.at(-1)?.email;
+    if(typeof cursor!=='string'||cursor<=afterEmail)throw failure('Pagination des inscriptions invalide.',502);
+    afterEmail=cursor;
+  }
+}
+
 async function eventEmails(post,input,options){
   if(post.registrationSource==='external'){
     const rows=input.externalRegistrations;
@@ -451,6 +470,22 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     const kind=new URL(request.url).searchParams.get('kind');
     if(!['welcome','registration','unsubscribe'].includes(kind))throw failure('Modèle inconnu.');
     return json(renderAutomationPreview(kind));
+  }
+  if(path==='/api/mailing/registrations/overview'&&request.method==='GET'){
+    const posts=await fetchPublishedContent(fetchImpl,{includePastEvents:true});
+    const events=await Promise.all(posts.filter(post=>post.type==='evenement').map(async post=>{
+      const item={
+        id:post.id,title:post.title,url:post.url,date:post.date,past:post.past,
+        registrationSource:post.registrationSource,count:null,
+      };
+      if(!['studio','wordpress'].includes(post.registrationSource))return item;
+      try{
+        return {...item,count:await registrationCount(post,{db,workspaceUserId,listWordPressRegistrations})};
+      }catch{
+        return {...item,error:'Le nombre d’inscrits n’est pas disponible. Vérifiez la connexion WordPress.'};
+      }
+    }));
+    return json({events,canExport:role==='owner'});
   }
   if(path==='/api/mailing/registrations.csv'&&request.method==='GET'){
     if(role!=='owner')throw failure('L’export est réservé au propriétaire du Studio.',403);
