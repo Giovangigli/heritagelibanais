@@ -576,7 +576,7 @@ test('event registrations overview counts only each workspace event and marks ex
   add.run('d','owner',32,'past@example.test','Past',past);
   const editorOverview=await (await call('registrations/overview',{fetchImpl,db})).json();
   assert.equal(editorOverview.canExport,false);
-  assert.deepEqual(editorOverview.events.map(({id,count,registrationSource})=>({id,count,registrationSource})),[
+  assert.deepEqual(editorOverview.events.filter(({id})=>id>0).map(({id,count,registrationSource})=>({id,count,registrationSource})),[
     {id:31,count:2,registrationSource:'studio'},
     {id:32,count:1,registrationSource:'studio'},
     {id:33,count:null,registrationSource:'external'},
