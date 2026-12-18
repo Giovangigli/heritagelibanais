@@ -1963,11 +1963,68 @@ async function loadMailingPreview() {
     if(!controller.signal.aborted)$('mailing-preview').disabled=false;
   }
 }
+let eventRegistrationOverviewRequest=0;
+async function refreshEventRegistrations(){
+  const request=++eventRegistrationOverviewRequest;
+  const list=$('event-registrations-list');
+  const status=$('event-registrations-status');
+  const refresh=$('event-registrations-refresh');
+  refresh.disabled=true;
+  status.textContent='Lecture des inscriptions publiées…';
+  try{
+    const {events,canExport}=await mailingJson('/api/mailing/registrations/overview',{
+      cache:'no-store',signal:AbortSignal.timeout(60000),
+    });
+    if(request!==eventRegistrationOverviewRequest)return;
+    list.replaceChildren();
+    for(const entry of events){
+      const row=document.createElement('li');
+      const information=document.createElement('div');
+      information.className='event-registration-info';
+      const link=document.createElement('a');
+      link.href=entry.url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=entry.title;
+      const date=document.createElement('span');
+      date.className='event-registration-date';
+      date.textContent=[entry.date,entry.past?'Passé':'À venir'].filter(Boolean).join(' · ');
+      information.append(link,date);
+      const actions=document.createElement('div');
+      actions.className='event-registration-actions';
+      const count=document.createElement('strong');
+      count.className='event-registration-count';
+      const native=['studio','wordpress'].includes(entry.registrationSource);
+      count.textContent=entry.error || (
+        native ? (Number.isSafeInteger(entry.count)?`${entry.count} inscrit${entry.count>1?'s':''}`:'Nombre indisponible')
+        : entry.registrationSource==='external'?'Inscription externe':'Sans inscription'
+      );
+      actions.append(count);
+      if(native&&canExport){
+        const csv=document.createElement('a');
+        csv.className='button secondary';
+        csv.textContent='Exporter CSV';
+        csv.href='/api/mailing/registrations.csv?postId='+encodeURIComponent(entry.id);
+        csv.setAttribute('aria-label','Exporter les inscrits de '+entry.title+' au format CSV');
+        actions.append(csv);
+      }
+      row.append(information,actions);
+      list.append(row);
+    }
+    const unavailable=events.filter(event=>event.error).length;
+    status.textContent=events.length
+      ? `${events.length} événement(s) publié(s).${unavailable?' '+unavailable+' liste(s) indisponible(s).':''}`
+      : 'Aucun événement publié dans le catalogue du Studio.';
+  }catch(error){
+    if(request===eventRegistrationOverviewRequest)status.textContent=error.message;
+  }finally{
+    if(request===eventRegistrationOverviewRequest)refresh.disabled=false;
+  }
+}
+$('event-registrations-refresh').addEventListener('click',()=>void refreshEventRegistrations());
 function mailingTab(name){
   const mailing=name==='mailing';
   const editorial=name==='editor'||name==='event';
   $('editor-intro').hidden=!editorial;
   $('editor-view').hidden=!editorial;
+  $('event-registration-overview').hidden=name!=='event';
   $('mailing-view').hidden=!mailing;
   $('instagram-view').hidden=name!=='instagram';
   for(const section of ['editor','event','mailing','instagram']){
@@ -1977,6 +2034,7 @@ function mailingTab(name){
     if(selected)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current');
   }
   if(mailing&&(!mailingLoaded||!$('mail-agenda').hidden))void mailingRefresh();
+  if(name==='event')void refreshEventRegistrations();
 }
 async function mailingJson(path,options={}){
   const response=await fetch(path,{...options,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
