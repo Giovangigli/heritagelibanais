@@ -629,6 +629,7 @@ test('a failed WordPress registration read never appears as zero',async()=>{
     fetchImpl:async()=>Response.json([event]),
     listWordPressRegistrations:async()=>{throw new Error('WordPress absent');},
   })).json();
-  assert.equal(result.events[0].count,null);
-  assert.match(result.events[0].error,/indisponible/);
+  const eventResult=result.events.find(item=>item.id===61);
+  assert.equal(eventResult.count,null);
+  assert.match(eventResult.error,/indisponible/);
 });
