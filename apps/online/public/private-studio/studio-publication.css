@@ -232,3 +232,17 @@
   .mail-nav button {padding:12px 8px;font-size:13px}
   #mailing-view .mailing-card {padding:14px}
 }
+
+
+/* Event registration overview: readable counts, private exports, responsive rows. */
+.event-registration-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.event-registration-heading h2{margin:0}
+.event-registrations-list{display:grid;gap:8px;list-style:none;padding:0;margin:18px 0 0}
+.event-registrations-list li{display:flex;justify-content:space-between;align-items:center;gap:12px 24px;flex-wrap:wrap;padding:16px;border:1px solid var(--line);background:#fffcf6}
+.event-registration-info{display:grid;gap:5px;min-width:0;flex:1 1 270px}
+.event-registration-info>a{font-weight:700;overflow-wrap:anywhere}
+.event-registration-date{font-size:12px;color:var(--muted)}
+.event-registration-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.event-registration-count{font-size:13px;font-weight:700}
+.event-registration-actions .button{display:inline-flex;align-items:center;min-height:44px}
+@media(max-width:600px){.event-registration-actions{width:100%;justify-content:space-between}}

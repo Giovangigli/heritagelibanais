@@ -29,6 +29,15 @@
     </section>
     <nav class="studio-tabs" aria-label="Espaces du Studio"><button id="tab-editor" type="button" class="studio-tab active" aria-current="page">Récit</button><button id="tab-event" type="button" class="studio-tab">Événement</button><button id="tab-mailing" type="button" class="studio-tab">Mailing</button><button id="tab-instagram" type="button" class="studio-tab">Instagram</button></nav>
     <div id="editor-view">
+    <section id="event-registration-overview" class="history event-registration-overview" aria-labelledby="event-registration-title" hidden>
+      <div class="event-registration-heading">
+        <h2 id="event-registration-title">Inscriptions aux événements</h2>
+        <button id="event-registrations-refresh" type="button" class="button secondary">Actualiser</button>
+      </div>
+      <p class="hint">Effectif des inscrits par événement publié. Les listes sont privées et les exports CSV réservés au propriétaire du Studio.</p>
+      <p id="event-registrations-status" class="hint" role="status" aria-live="polite"></p>
+      <ul id="event-registrations-list" class="event-registrations-list"></ul>
+    </section>
     <section class="workflow" aria-labelledby="workflow-title">
       <div class="section-head"><h2 id="workflow-title">Parcours du dossier</h2><strong id="current-status" aria-live="polite">Nouveau récit</strong></div>
       <ol id="steps" class="steps"></ol>

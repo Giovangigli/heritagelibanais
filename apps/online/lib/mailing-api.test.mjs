@@ -553,3 +553,83 @@ test('the calendar shares dates and cancellations within the workspace without e
   const personal=await (await call(route,{db,fetchImpl,access:personalAccess})).json();
   assert.equal(personal.calendar.find(item=>item.postId===12).steps[0].status,'ready');
 });
+
+
+test('event registrations overview counts only each workspace event and marks external sources',async()=>{
+  const {db,sql}=database();
+  const future=new Date(Date.now()+7*86400000).toISOString();
+  const past='2026-01-10T18:00:00+01:00';
+  const event=(id,marker,date=future)=>({
+    id,link:`https://heritage-libanais.fr/evenement-${id}/`,title:{rendered:`Rencontre ${id}`},
+    content:{rendered:`<article class="event-hero ${marker}"><time datetime="${date}">Rendez-vous</time></article>`},
+  });
+  const fetchImpl=async()=>Response.json([
+    event(31,'studio-native-registration'),
+    event(32,'studio-native-registration',past),
+    event(33,'studio-event-external-registration'),
+    event(34,'studio-event-no-registration'),
+  ]);
+  const add=sql.prepare('INSERT INTO studio_event_registrations (id,workspace_id,event_post_id,email,name,created_at) VALUES (?,?,?,?,?,?)');
+  add.run('a','owner',31,'a@example.test','A',future);
+  add.run('b','owner',31,'b@example.test','B',future);
+  add.run('c','editor',31,'other@example.test','Other',future);
+  add.run('d','owner',32,'past@example.test','Past',past);
+  const editorOverview=await (await call('registrations/overview',{fetchImpl,db})).json();
+  assert.equal(editorOverview.canExport,false);
+  assert.deepEqual(editorOverview.events.filter(({id})=>id>0).map(({id,count,registrationSource})=>({id,count,registrationSource})),[
+    {id:31,count:2,registrationSource:'studio'},
+    {id:32,count:1,registrationSource:'studio'},
+    {id:33,count:null,registrationSource:'external'},
+    {id:34,count:null,registrationSource:'none'},
+  ]);
+  assert.doesNotMatch(JSON.stringify(editorOverview),/a@example|other@example|past@example/);
+  const ownerOverview=await (await call('registrations/overview',{fetchImpl,db,actor:owner,access:ownerAccess})).json();
+  assert.equal(ownerOverview.canExport,true);
+  assert.equal(ownerOverview.events.find(item=>item.id===31).count,2);
+  assert.equal(ownerOverview.events.find(item=>item.id===32).past,true);
+  await assert.rejects(call('registrations.csv?postId=31',{fetchImpl,db}),{status:403});
+  const csv=await call('registrations.csv?postId=31',{fetchImpl,db,actor:owner,access:ownerAccess});
+  const content=await csv.text();
+  assert.match(content,/a@example.test/);
+  assert.match(content,/b@example.test/);
+  assert.doesNotMatch(content,/other@example.test|past@example.test/);
+});
+
+test('registration counts page through WordPress records, including exactly 500 and an empty event',async()=>{
+  const date=new Date(Date.now()+86400000).toISOString();
+  const wp=(id)=>({
+    id,link:`https://heritage-libanais.fr/rencontre-${id}/`,title:{rendered:`Rencontre ${id}`},
+    content:{rendered:`<article class="event-hero studio-wordpress-registration"><time datetime="${date}"></time></article>`},
+  });
+  const fetchImpl=async()=>Response.json([wp(41),wp(42)]);
+  const pages=Array.from({length:501},(_,i)=>({
+    name:`Invité ${i+1}`,email:`guest-${String(i).padStart(3,'0')}@example.test`,created_at:date,
+  }));
+  const calls=[];
+  const listWordPressRegistrations=async(id,after)=>{
+    calls.push([id,after]);
+    if(id===42)return [];
+    assert.equal(id,41);
+    return after?pages.slice(500):pages.slice(0,500);
+  };
+  const result=await (await call('registrations/overview',{
+    fetchImpl,listWordPressRegistrations,
+  })).json();
+  assert.equal(result.events.find(item=>item.id===41).count,501);
+  assert.equal(result.events.find(item=>item.id===42).count,0);
+  assert.ok(calls.some(([id,after])=>id===41&&after===pages[499].email));
+  assert.doesNotMatch(JSON.stringify(result),/guest-000@example.test/);
+});
+
+test('a failed WordPress registration read never appears as zero',async()=>{
+  const date=new Date(Date.now()+86400000).toISOString();
+  const event={id:61,link:'https://heritage-libanais.fr/rencontre-61/',title:{rendered:'Rencontre 61'},
+    content:{rendered:`<article class="event-hero studio-wordpress-registration"><time datetime="${date}"></time></article>`}};
+  const result=await (await call('registrations/overview',{
+    fetchImpl:async()=>Response.json([event]),
+    listWordPressRegistrations:async()=>{throw new Error('WordPress absent');},
+  })).json();
+  const eventResult=result.events.find(item=>item.id===61);
+  assert.equal(eventResult.count,null);
+  assert.match(eventResult.error,/indisponible/);
+});
