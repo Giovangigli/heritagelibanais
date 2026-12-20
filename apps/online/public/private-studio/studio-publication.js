@@ -4,6 +4,7 @@ import { workflowStepIndex, emptyState, emptyEvent, contentType, EVENT_ICONS, ev
 import { buildCompositionInput, storyCreationIssue, applyCompositionResponse, compositionToLegacy, editCompositionCard, ensureComposition, validateCompositionState, CARD_BACKGROUNDS, MEDIA_COUNTS, STORY_GABARITS, suggestImageLayout } from './composition-v2.mjs';
 import {renderStoryPreview, renderStoryTemplate} from './studio-publication-page.mjs';
 import {renderInstagramJpeg} from './studio-instagram-render.mjs';
+import {studioFileImageType,STUDIO_IMAGE_LIMIT} from './studio-image-format.mjs';
 
 const $ = (id) => document.getElementById(id);
 let studioAccess;
@@ -401,8 +402,8 @@ async function chooseSessionDraft(keepLocal) {
 }
 $('session-keep-local').addEventListener('click',()=>chooseSessionDraft(true));
 $('session-load-online').addEventListener('click',()=>chooseSessionDraft(false));
-async function uploadSavedMedia(id,file) {
-  const response = await fetch('/api/media/' + encodeURIComponent(id), {method:'PUT',headers:{'Content-Type':file.type || 'image/svg+xml'},body:file});
+async function uploadSavedMedia(id,file,type) {
+  const response = await fetch('/api/media/' + encodeURIComponent(id), {method:'PUT',headers:{'Content-Type':type},body:file});
   if(!response.ok) { const result=await response.json(); throw new Error(result.error || 'Image non enregistrée.'); }
 }
 async function restoreSavedMedia() {
@@ -514,7 +515,6 @@ function updateContentType() {
   $('drop-zone').querySelector('span').textContent = isEvent ? 'ou choisissez un fichier' : 'ou cliquez pour choisir une ou plusieurs images';
   $('drop-zone').setAttribute('aria-label',isEvent?'Choisir l’image de l’événement':'Glisser des images ou choisir des fichiers');
   $('media-files').multiple = !isEvent;
-  $('media-files').accept = isEvent ? 'image/png,image/jpeg,image/webp' : 'image/png,image/jpeg,image/webp,image/svg+xml,.svg';
   $('intake-status').hidden = isEvent;
   $('story-templates').hidden = isEvent;
   if (isEvent) $('story-template-info').hidePopover?.();
@@ -1354,35 +1354,40 @@ $('media-files').addEventListener('change', (event) => {
 });
 async function addFiles(files) {
   const epoch = session.epoch;
-  dossierEdited();
   const isEvent = form.elements.contentType.value === 'evenement';
   if (isEvent && visual.value !== 'photo') return;
-  const accepted = ['image/png','image/jpeg','image/webp'];
-  const valid = Array.from(files).filter(file => accepted.includes(file.type) || (!isEvent && (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name))));
-  for (const file of isEvent ? valid.slice(0,1) : valid) {
-    let preview;
-    try { preview = await imagePreviewData(file); }
-    catch (error) { if (!session.isEpochCurrent(epoch)) return; feedback(error.message, true); continue; }
+  for (const file of files) {
     if (!session.isEpochCurrent(epoch)) return;
-    const existing = media.find((item) => (!isEvent || item.id === eventPhotoId) && !mediaUrls.has(item.id) && item.name === file.name && (!item.size || item.size === file.size));
-    if (existing) {
-      mediaUrls.set(existing.id, URL.createObjectURL(file));
-      mediaFiles.set(existing.id, file);
-      mediaPreviews.set(existing.id, preview);
-      try { await uploadSavedMedia(existing.id,file); } catch(error) { feedback(error.message,true); }
+    const type = studioFileImageType(file);
+    if (!type || !file.size || file.size > STUDIO_IMAGE_LIMIT) {
+      feedback('« ' + file.name + ' » : choisissez une image PNG, JPEG ou WebP de 10 Mo maximum.', true);
       continue;
     }
-    const id = newMediaId();
-    if (isEvent) {
-      media = media.filter(item => item.id !== eventPhotoId);
-      eventPhotoId = id;
+    const existing = media.find(item => (!isEvent || item.id === eventPhotoId) && !mediaUrls.has(item.id) && item.name === file.name && (!item.size || item.size === file.size));
+    const id = existing?.id || newMediaId();
+    let preview;
+    try {
+      preview = await imagePreviewData(file);
+      if (!session.isEpochCurrent(epoch)) return;
+      await uploadSavedMedia(id,file,type);
+    } catch (error) {
+      if (!session.isEpochCurrent(epoch)) return;
+      feedback(error.message,true);
+      continue;
     }
-    media.push({ id, name: file.name, size: file.size, credit: '', rights: '', rightsEvidence: '', rightsFileName: '' });
+    if (!session.isEpochCurrent(epoch)) return;
+    dossierEdited();
+    if (!existing) {
+      if (isEvent) {
+        media = media.filter(item => item.id !== eventPhotoId);
+        eventPhotoId = id;
+      }
+      media.push({ id, name: file.name, size: file.size, credit: '', rights: '', rightsEvidence: '', rightsFileName: '' });
+    }
     mediaUrls.set(id, URL.createObjectURL(file));
     mediaFiles.set(id, file);
     mediaPreviews.set(id, preview);
-    if (isEvent) { renderMedia(); updateGaps(); }
-    try { await uploadSavedMedia(id,file); } catch(error) { feedback(error.message,true); }
+    if (isEvent) break;
   }
   if (!session.isEpochCurrent(epoch)) return;
   if (media.length) {

@@ -9,6 +9,9 @@ const origin='https://studio.example';
 const user={userId:'owner',email:'owner@example.org'};
 const editor={userId:'editor',email:'editor@example.org'};
 const token='test-studio-token-123456789';
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQAAAAA3bvkkAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==', 'base64');
+const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64');
+const webp = Buffer.from('UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAgA0JaQAA3AA/vv9UAA=', 'base64');
 const handleStudioRequest=(request,env,user,options)=>handleRequest(request,env,user,{localDevelopment:true,...options});
 function configureWorkspace(env){
   Object.assign(env,{
@@ -94,19 +97,49 @@ test('concurrent session saves cannot overwrite a newer version and users remain
   assert.equal((await(await handleStudioRequest(request('/api/session'),env,{userId:'other'})).json()).state,null);
 });
 test('images persist separately and another visitor cannot retrieve them',async()=>{
-  const {env}=setup();const image=new Uint8Array([137,80,78,71]);
+  const {env}=setup();const image=new Uint8Array(png);
   const put=new Request(origin+'/api/media/photo-1',{method:'PUT',headers:{origin,'Content-Type':'image/png'},body:image});
   assert.equal((await handleStudioRequest(put,env,user)).status,200);
   const restored=await handleStudioRequest(request('/api/media/photo-1'),env,user);assert.deepEqual(new Uint8Array(await restored.arrayBuffer()),image);
   assert.equal((await handleStudioRequest(request('/api/media/photo-1'),env,{userId:'other'})).status,404);
 });
+test('media PUT validates image signatures and leaves the previous object intact on rejection', async () => {
+  const { env, objects } = setup();
+  const url = '/api/media/photo';
+  const put = (type, body) => handleStudioRequest(new Request(origin + url, {
+    method: 'PUT', headers: { origin, 'Content-Type': type }, body,
+  }), env, user);
+
+  assert.equal((await put('image/png', png)).status, 200);
+  const original = objects.get(user.userId + '/media/photo');
+  for (const [type, body, status] of [
+    ['image/svg+xml', '<svg/>', 415],
+    ['image/png', '<svg/>', 415],
+    ['image/png', jpeg, 415],
+    ['image/webp', webp.subarray(0, 20), 415],
+    ['image/png', new Uint8Array(), 400],
+    ['image/png', new Uint8Array(10 * 1024 * 1024 + 1), 413],
+  ]) {
+    assert.equal((await put(type, body)).status, status);
+    assert.equal(objects.get(user.userId + '/media/photo'), original);
+    assert.equal(objects.size, 1);
+  }
+  for (const [type, body] of [['image/jpeg', jpeg], ['image/webp', webp]]) {
+    assert.equal((await put(type, body)).status, 200);
+    assert.equal((await handleStudioRequest(request(url), env, user)).headers.get('Content-Type'), type);
+  }
+
+  await env.BUCKET.put(user.userId + '/media/legacy', '<svg/>', { httpMetadata: { contentType: 'image/svg+xml' } });
+  assert.equal(await (await handleStudioRequest(request('/api/media/legacy'), env, user)).text(), '<svg/>');
+});
+
 test('managed access scopes drafts and media to the workspace and credential setup to its owner',async()=>{
   const {env}=setup();configureWorkspace(env);
   const state={schema:1,dossier:{sourceText:'Dossier commun.'},proposals:[],history:[]};
   assert.equal((await handleStudioRequest(request('/api/session','PUT',{state,revision:0}),env,user)).status,200);
   const shared=await(await handleStudioRequest(request('/api/session'),env,editor)).json();
   assert.deepEqual(shared.state,state);
-  const image=new Uint8Array([137,80,78,71]);
+  const image=new Uint8Array(png);
   const put=new Request(origin+'/api/media/photo-1',{method:'PUT',headers:{origin,'Content-Type':'image/png'},body:image});
   assert.equal((await handleStudioRequest(put,env,editor)).status,200);
   const restored=await handleStudioRequest(request('/api/media/photo-1'),env,user);

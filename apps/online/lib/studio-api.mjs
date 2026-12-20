@@ -6,6 +6,7 @@ import {handleMailingRequest} from './mailing-api.mjs';
 import {handleInstagramRequest} from './instagram-api.mjs';
 import {resolveStudioAccess,studioStorageScope} from './studio-access.mjs';
 import {STORY_PUBLICATION_FORMAT} from '../public/private-studio/studio-publication-page.mjs';
+import {detectedStudioImageType,isStudioImageType,STUDIO_IMAGE_LIMIT} from '../public/private-studio/studio-image-format.mjs';
 import {contentType,publicationMedia,validate} from '../public/private-studio/studio-model.mjs';
 import {publishWordPressPost,trashWordPressPost,restoreWordPressPost,verifyWordPressToken,verifyWordPressEventPlugin,wordpressEventRegistrations,wordpressTraffic} from './wordpress-publication.mjs';
 const WEBHOOK='https://giovangigli.app.n8n.cloud/webhook/heritage-studio-draft';
@@ -18,11 +19,11 @@ async function storyPrompt(env,workspaceId){
   const saved=await database(env).prepare('SELECT prompt FROM studio_story_settings WHERE workspace_id = ?').bind(workspaceId).first();
   return saved?.prompt ?? STORY_EDITORIAL_INSTRUCTION;
 }
-async function boundedBody(request,limit=MAX_BODY){
-  if(Number(request.headers.get('content-length')||0)>limit)throw error('Le dossier est trop volumineux.',413);
+async function boundedBody(request,limit=MAX_BODY,tooLarge='Le dossier est trop volumineux.'){
+  if(Number(request.headers.get('content-length')||0)>limit)throw error(tooLarge,413);
   const reader=request.body?.getReader();if(!reader)return new Uint8Array();
   const chunks=[];let size=0;
-  for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw error('Le dossier est trop volumineux.',413);}chunks.push(value);}
+  for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw error(tooLarge,413);}chunks.push(value);}
   const data=new Uint8Array(size);let offset=0;for(const chunk of chunks){data.set(chunk,offset);offset+=chunk.byteLength;}return data;
 }
 async function bodyJson(request,limit=MAX_BODY){
@@ -158,9 +159,9 @@ async function publishStudioDossier({env,access,revision,reviewer,preview,fetchI
         const object=await env.BUCKET?.get(workspaceId+'/media/'+item.id);
         if(!object)throw error('Une image du dossier est introuvable dans le stockage privé.',409);
         const contentType=object.httpMetadata?.contentType;
-        if(!['image/png','image/jpeg','image/webp'].includes(contentType))throw error('WordPress accepte ici les images PNG, JPEG et WebP. Convertissez les autres formats avant publication.',409);
+        if(!isStudioImageType(contentType))throw error('WordPress accepte ici les images PNG, JPEG et WebP. Convertissez les autres formats avant publication.',409);
         const bytes=await object.arrayBuffer();
-        if(bytes.byteLength>10*1024*1024)throw error('Une image dépasse 10 Mo. Réduisez-la avant publication.',413);
+        if(bytes.byteLength>STUDIO_IMAGE_LIMIT)throw error('Une image dépasse 10 Mo. Réduisez-la avant publication.',413);
         const credit=typeof item.credit==='string'?item.credit.trim():'';
         images.push({mediaId:item.id,bytes,contentType,name:item.name||'image',alt:item.alt||proposal.output.title,credit});
       }
@@ -378,9 +379,13 @@ export async function handleStudioRequest(request,env,user,{fetchImpl=fetch,loca
         return new Response(object.body,{headers:{'Content-Type':object.httpMetadata?.contentType||'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"sandbox; default-src 'none'; style-src 'unsafe-inline'"}});
       }
       if(request.method==='PUT'){
-        const type=request.headers.get('content-type')?.split(';')[0];if(!['image/png','image/jpeg','image/webp','image/svg+xml'].includes(type))throw error('Ce format d’image n’est pas accepté.',415);
-        const bytes=await boundedBody(request,20*1024*1024);if(!bytes.byteLength)throw error('Le fichier image est vide.');
-        await env.BUCKET.put(key,bytes,{httpMetadata:{contentType:type}});return json({ok:true});
+        const type=request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+        if(!isStudioImageType(type))throw error('Choisissez une image PNG, JPEG ou WebP.',415);
+        const bytes=await boundedBody(request,STUDIO_IMAGE_LIMIT,'Cette image dépasse 10 Mo. Réduisez-la avant de la joindre.');
+        if(!bytes.byteLength)throw error('Le fichier image est vide.');
+        if(detectedStudioImageType(bytes)!==type)throw error('Le contenu du fichier ne correspond pas à son format PNG, JPEG ou WebP.',415);
+        await env.BUCKET.put(key,bytes,{httpMetadata:{contentType:type}});
+        return json({ok:true});
       }
     }
     if(path==='/api/intake'&&request.method==='POST'){
