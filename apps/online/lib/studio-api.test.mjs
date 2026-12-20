@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readdirSync,readFileSync} from 'node:fs';
 import {handleStudioRequest as handleRequest,encryptToken,decryptToken} from './studio-api.mjs';
-import {buildCompositionInput,STORY_EDITORIAL_INSTRUCTION,STORY_EDITORIAL_REQUEST_ID} from '../public/private-studio/composition-v2.mjs';
+import {buildCompositionInput,compositionToLegacy,ensureComposition,STORY_EDITORIAL_INSTRUCTION,STORY_EDITORIAL_REQUEST_ID} from '../public/private-studio/composition-v2.mjs';
 import {emptyState,saveDossier,createProposal,markReady} from '../public/private-studio/studio-model.mjs';
 const origin='https://studio.example';
 const user={userId:'owner',email:'owner@example.org'};
@@ -249,6 +249,28 @@ test('validation publishes once and Studio can move only its tracked post to Wor
   assert.match(calls.at(-1).url,/\/posts\/151\?force=false$/);
   assert.equal(sql.prepare('SELECT status FROM studio_wordpress_publications').get().status,'trash');
   assert.equal((await handleStudioRequest(request('/api/publication/trash','POST',{revision:3,postId:151}),env,user,{fetchImpl})).status,403);
+});
+test('publishing a saved story with an empty summary sends the first nonblank reviewed passage to WordPress',async()=>{
+  const {env,sql}=setup();env.WORDPRESS_ACCESS_TOKEN='server-secret';
+  configureWorkspace(env);
+  const dossier={...emptyState().dossier,title:'Le cèdre',sourceText:'Une introduction.\n\nLe cèdre est un symbole du Liban.'};
+  const saved=saveDossier(emptyState(),dossier);
+  const comp=ensureComposition(createProposal(saved).proposals[0].output,dossier);
+  comp.textes.find(block=>block.role==='corps').texte='';
+  const preview=createProposal(saved,{...compositionToLegacy(comp),summary:''});
+  sql.prepare('INSERT INTO studio_sessions VALUES (?,?,?,?)').run(user.userId,JSON.stringify(preview),1,'now');
+  const posts=[];
+  const fetchImpl=async(url,init)=>{
+    if(init.method==='GET')return Response.json([]);
+    posts.push(JSON.parse(init.body));
+    return Response.json({id:151,status:'publish',link:'https://heritage-libanais.fr/le-cedre/'});
+  };
+  const response=await handleStudioRequest(request('/api/publication/publish','POST',{revision:1,preview}),env,user,{fetchImpl});
+  assert.equal(response.status,200);
+  const {state}=await response.json();
+  assert.equal(state.draft.summary,'Le cèdre est un symbole du Liban.');
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].excerpt,state.draft.summary);
 });
 test('a story or event with a photo can publish without credit or rights',async(t)=>{
   for(const type of ['recit','evenement'])await t.test(type,async()=>{

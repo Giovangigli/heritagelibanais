@@ -246,3 +246,5 @@
 .event-registration-count{font-size:13px;font-weight:700}
 .event-registration-actions .button{display:inline-flex;align-items:center;min-height:44px}
 @media(max-width:600px){.event-registration-actions{width:100%;justify-content:space-between}}
+
+#cloud-save-status:empty,#message:empty,#wordpress-connection-status:empty,#publication-feedback:empty{display:none}

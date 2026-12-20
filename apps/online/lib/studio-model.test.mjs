@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  STATUSES, createProposal, dossierGaps, emptyState, markReady, saveDossier, separateDossiers, validate, workflowStepIndex,
+  STATUSES, createProposal, dossierGaps, emptyState, markReady, publicationTextIssue, saveDossier, separateDossiers, validate, workflowStepIndex,
 } from '../public/private-studio/studio-model.mjs';
+import { compositionToLegacy, ensureComposition, editCompositionCard } from '../public/private-studio/composition-v2.mjs';
 
 const propose = (dossier) => createProposal(saveDossier(emptyState(), dossier));
 
@@ -12,6 +13,38 @@ test('a story can be validated without entering separate sources or facts', () =
   assert.equal(reviewed.status, 'Carte site en brouillon');
   assert.equal(reviewed.draft.sources, '');
   assert.equal(reviewed.draft.facts, '');
+});
+
+test('a story uses the first nonblank text block as its summary, including in an older saved draft', () => {
+  const dossier = { ...emptyState().dossier, title: 'La côte du Liban', sourceText: 'Une introduction.\n\nLe rivage ouvre sur la mer.' };
+  const original = propose(dossier).proposals[0];
+  const comp = ensureComposition(original.output, dossier);
+  comp.textes.find(block => block.role === 'corps').texte = '  ';
+  const output = compositionToLegacy(comp);
+  assert.equal(output.summary, 'Le rivage ouvre sur la mer.');
+
+  // Earlier versions stored an empty summary even though the next card contained text.
+  const state = createProposal(saveDossier(emptyState(), dossier), { ...output, summary: '' });
+  assert.equal(publicationTextIssue(state.proposals[0]), '');
+  const validated = validate(state, 'Éditeur');
+  assert.equal(validated.proposals[0].output.summary, output.summary);
+  assert.equal(validated.draft.summary, output.summary);
+  assert.equal(state.proposals[0].output.summary, '');
+});
+
+test('publication identifies the actual cover title or text missing from the preview', () => {
+  const dossier = { ...emptyState().dossier, title: 'La côte du Liban', sourceText: 'Le rivage ouvre sur la mer.' };
+  const original = propose(dossier).proposals[0];
+  const comp = ensureComposition(original.output, dossier);
+  const noTitle = editCompositionCard(comp, comp.cartes[0].id, { title: '' });
+  const noBody = editCompositionCard(comp, comp.cartes[1].id, { body: '  ' });
+  for (const [composition, message] of [[noTitle, /carte 1.*Titre/], [noBody, /après la couverture.*Texte/]]) {
+    const state = createProposal(saveDossier(emptyState(), dossier), compositionToLegacy(composition));
+    assert.match(publicationTextIssue(state.proposals[0]), message);
+    assert.throws(() => validate(state, 'Éditeur'), message);
+    // A draft marked ready by an earlier release also needs this validation.
+    assert.throws(() => validate({ ...state, status: 'Prêt à valider' }, 'Éditeur'), message);
+  }
 });
 
 test('legacy mixed drafts keep their story and event proposals in separate workspaces',()=>{

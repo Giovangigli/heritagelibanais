@@ -1,3 +1,5 @@
+import { storyPublicationText } from './composition-v2.mjs';
+
 export const STATUSES = [
   'À compléter', 'À vérifier', 'Proposition', 'Corrections demandées',
   'Prêt à valider', 'Validé', 'Carte site en brouillon', 'Archivé', 'Publié', 'Retiré du site',
@@ -258,12 +260,37 @@ export function saveRevision(state, output) {
   return next;
 }
 
+function publicationText(entry) {
+  const { output, basis } = entry;
+  if (contentType(basis) === 'recit' && output.composition) return storyPublicationText(output.composition);
+  let summary = output.summary;
+  if (!clean(summary) && contentType(basis) === 'recit') {
+    summary = proposalSlides(entry).find(slide => clean(slide.body))?.body || '';
+  }
+  return { title: output.title, summary };
+}
+
+export function publicationTextIssue(entry) {
+  const { title, summary } = publicationText(entry);
+  const story = contentType(entry.basis) === 'recit';
+  if (!clean(title)) return story
+    ? 'Dans l’aperçu, sélectionnez la carte 1 (couverture) et renseignez le champ « Titre ».'
+    : 'Renseignez le titre de l’événement dans la saisie, puis actualisez l’aperçu.';
+  if (!clean(summary)) return story
+    ? 'Dans l’aperçu, sélectionnez une carte après la couverture et renseignez le champ « Texte ».'
+    : 'Renseignez le texte ou le lieu de l’événement, puis actualisez l’aperçu.';
+  return '';
+}
+
 export function markReady(state) {
   if (state.status !== STATUSES[2]) throw new Error('Il faut une proposition à relire.');
-  if (!clean(state.proposals.at(-1).output.title) || !clean(state.proposals.at(-1).output.summary)) throw new Error('Complétez le titre et le résumé de la proposition.');
-  const gaps = dossierGaps(state.proposals.at(-1).basis);
+  const latest = state.proposals.at(-1);
+  const issue = publicationTextIssue(latest);
+  if (issue) throw new Error(issue);
+  const gaps = dossierGaps(latest.basis);
   if (gaps.length) throw new Error('Complétez le dossier avant de valider. Il manque ' + gaps.join(', ') + '.');
   const next = snapshot(state);
+  Object.assign(next.proposals.at(-1).output, publicationText(latest));
   next.status = STATUSES[4];
   next.history.push({ status: next.status, at: new Date().toISOString(), note: `V${next.proposals.at(-1).number} soumise à validation` });
   return next;
@@ -273,6 +300,8 @@ export function validate(state, reviewer) {
   if (state.status === STATUSES[2]) state = markReady(state);
   if (state.status !== STATUSES[4]) throw new Error('La proposition doit être prête à valider.');
   const latest = state.proposals.at(-1);
+  const issue = publicationTextIssue(latest);
+  if (issue) throw new Error(issue);
   if (latest.output.siteEvent && !eventPreviewMatches(latest.basis, state.dossier)) {
     throw new Error('La saisie a changé. Actualisez l’aperçu avant de publier.');
   }
@@ -281,6 +310,7 @@ export function validate(state, reviewer) {
   if (!clean(reviewer)) throw new Error('Indiquez le nom de la personne qui valide.');
   const next = snapshot(state);
   const proposal = next.proposals.at(-1);
+  Object.assign(proposal.output, publicationText(latest));
   const at = new Date().toISOString();
   next.history.push({ status: STATUSES[5], at, note: `V${proposal.number} validée par ${clean(reviewer)}` });
   next.draft = {
