@@ -139,3 +139,13 @@ The portable build runs Vinext directly without a host `timeout` command. The ma
 
 - [vinext Documentation](https://github.com/cloudflare/vinext)
 - [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+
+### Slugs lisibles des publications WordPress
+
+Pour les nouvelles publications avec un mot de passe d’application, activer
+d’abord le contrat REST de réservation du module WordPress et le thème qui
+reconnaît ces publications. Appliquer la migration D1 `0012_studio_public_slugs.sql`
+dans l’ordre prévu. Les références internes historiques restent utilisables.
+Le Studio conserve le slug et le permalien renvoyés par WordPress et réutilise
+un média transféré lorsqu’il retrouve sa référence dans la médiathèque.
+Une connexion OAuth continue d’utiliser les slugs historiques.

@@ -512,3 +512,56 @@ test('Jetpack credentials are verified and stored separately from WordPress publ
   assert.equal(stats.status,200);
   assert.deepEqual((await stats.json()).weeks,[{date:'2026-12-14',views:20,visitors:8}]);
 });
+
+test('D1 failure after publication recovers the WordPress ID and persists the actual slug separately', async () => {
+  const { env, sql } = setup();
+  const credential = {type:'application-password',username:'studio.owner',password:'fixture-password-1234'};
+  const secret = await encryptToken(JSON.stringify(credential), env);
+  sql.prepare('INSERT INTO studio_connections VALUES (?,?,?)').run('wordpress:' + user.userId, secret, 'now');
+  const dossier = {...emptyState().dossier,title:'Le cèdre',sourceText:'Le cèdre est un symbole du Liban.'};
+  const state = markReady(createProposal(saveDossier(emptyState(),dossier)));
+  sql.prepare('INSERT INTO studio_sessions VALUES (?,?,?,?)').run(user.userId,JSON.stringify(state),1,'now');
+
+  const prepare = env.DB.prepare;
+  let failWrite = true;
+  env.DB.prepare = (query) => {
+    if (failWrite && query.startsWith('INSERT INTO studio_wordpress_publications')) {
+      failWrite = false;
+      return {bind: () => ({run: async () => { throw new Error('D1 write interrupted'); }})};
+    }
+    return prepare(query);
+  };
+  let key;
+  let published = false;
+  const fetchImpl = async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/publication-reservations')) {
+      const proposed = JSON.parse(init.body).key;
+      if (key) assert.equal(proposed,key);
+      else key = proposed;
+      return Response.json({
+        id:71,status:published?'publish':'draft',
+        slug:published?'le-cedre-2':'hl-studio-reservation-'+key,slug_base:'le-cedre',
+      });
+    }
+    if (init.method === 'GET') return Response.json([]);
+    assert.equal(url.pathname, '/wp-json/wp/v2/posts/71');
+    const data = JSON.parse(init.body);
+    assert.equal(data.slug, published ? undefined : 'le-cedre');
+    published = true;
+    return Response.json({id:71,status:'publish',slug:'le-cedre-2',link:'https://heritage-libanais.fr/le-cedre-2/'});
+  };
+  const publish = () => handleStudioRequest(request('/api/publication/publish','POST',{revision:1,reviewer:'Équipe Studio'}),env,user,{fetchImpl});
+  assert.equal((await publish()).status, 502);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM studio_wordpress_publications').get().n, 0);
+  const retry = await publish();
+  assert.equal(retry.status,200);
+  const {state: saved, post} = await retry.json();
+  assert.equal(post.id,71);
+  assert.equal(saved.draft.wordpressPublicSlug,'le-cedre-2');
+  const row = sql.prepare('SELECT slug, public_slug, post_id, reserved FROM studio_wordpress_publications').get();
+  assert.equal(row.slug,'studio-'+key.slice(0,24));
+  assert.equal(row.public_slug,'le-cedre-2');
+  assert.equal(row.post_id,71);
+  assert.equal(row.reserved,1);
+});

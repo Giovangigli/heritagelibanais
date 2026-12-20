@@ -101,10 +101,14 @@ async function publicationHash(parts) {
 
 async function trackedPublication(db,workspaceId,type,state,slug) {
   const find=key=>db.prepare(
-    'SELECT slug,post_id,url,status,version_hash FROM studio_wordpress_publications WHERE slug = ? AND user_id = ? AND type = ?'
+    'SELECT slug,post_id,url,status,version_hash,public_slug,reserved FROM studio_wordpress_publications WHERE slug = ? AND user_id = ? AND type = ?'
   ).bind(key,workspaceId,type).first();
   const previous=await find(state.draft?.wordpressSlug || slug);
   if(previous)return previous;
+  if (state.draft?.wordpressSlug && state.draft.wordpressSlug !== slug) {
+    const current=await find(slug);
+    if(current)return current;
+  }
   // Earlier releases keyed each published revision separately.
   for(const entry of [...state.proposals].reverse()){
     const hash=await publicationHash([workspaceId,entry.at,entry.number,entry.output]);
@@ -147,7 +151,7 @@ async function publishStudioDossier({env,access,revision,reviewer,preview,fetchI
 
     let post;
     if(prior?.version_hash===versionHash){
-      post={id:prior.post_id,url:prior.url,status:'publish'};
+      post={id:prior.post_id,url:prior.url,status:'publish',slug:prior.public_slug,reserved:prior.reserved};
     }else{
       const credential=await wordpressConnection(env,access);
       if(proposal.output.siteEvent&&(proposal.output.event || proposal.basis.event)?.registrationMode==='site'){
@@ -165,16 +169,25 @@ async function publishStudioDossier({env,access,revision,reviewer,preview,fetchI
         const credit=typeof item.credit==='string'?item.credit.trim():'';
         images.push({mediaId:item.id,bytes,contentType,name:item.name||'image',alt:item.alt||proposal.output.title,credit});
       }
-      post=await publishWordPressPost(credential,proposal,slug,fetchImpl,images,prior?.post_id ?? null);
+      post=await publishWordPressPost(credential,proposal,slug,fetchImpl,images,prior?.post_id ?? null,{
+        dossierKey:dossierHash,kind:type,readableSlug:Boolean(prior?.reserved),
+      });
     }
 
-    next.draft={...next.draft,localSimulation:false,wordpressStatus:'publish',wordpressPostId:post.id,wordpressUrl:post.url,wordpressSlug:slug};
+    const publicSlug=post.slug || prior?.public_slug || null;
+    next.draft={...next.draft,localSimulation:false,wordpressStatus:'publish',wordpressPostId:post.id,wordpressUrl:post.url,wordpressSlug:slug,wordpressPublicSlug:publicSlug};
     next.status='Publié';
     next.history.push({status:'Publié',at:new Date().toISOString(),note:`Publication WordPress n°${post.id}`});
     const publishedDossier={...next,otherDossier:undefined};
-    await db.prepare(
-      'INSERT INTO studio_wordpress_publications (slug,user_id,post_id,title,type,url,status,created_at,state_json,version_hash) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(slug) DO UPDATE SET title=excluded.title,url=excluded.url,status=excluded.status,state_json=excluded.state_json,version_hash=excluded.version_hash'
-    ).bind(slug,workspaceId,post.id,proposal.output.title,type,post.url,'publish',new Date().toISOString(),JSON.stringify(publishedDossier),versionHash).run();
+    const tracked=await db.prepare(
+      `INSERT INTO studio_wordpress_publications
+       (slug,user_id,post_id,title,type,url,status,created_at,state_json,version_hash,public_slug,reserved)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(slug) DO UPDATE SET title=excluded.title,url=excluded.url,status=excluded.status,
+       state_json=excluded.state_json,version_hash=excluded.version_hash,public_slug=excluded.public_slug,reserved=excluded.reserved
+       WHERE user_id=excluded.user_id AND post_id=excluded.post_id AND type=excluded.type`
+    ).bind(slug,workspaceId,post.id,proposal.output.title,type,post.url,'publish',new Date().toISOString(),JSON.stringify(publishedDossier),versionHash,publicSlug,post.reserved || prior?.reserved ? 1 : 0).run();
+    if (!tracked.meta.changes) throw error('Le suivi du dossier ne correspond pas à la publication WordPress.',409);
     const saved=revision===0
       ?await db.prepare('INSERT INTO studio_sessions (user_id,state_json,revision,updated_at) VALUES (?,?,1,?) ON CONFLICT(user_id) DO NOTHING').bind(workspaceId,JSON.stringify(next),new Date().toISOString()).run()
       :await db.prepare('UPDATE studio_sessions SET state_json = ?, revision = revision + 1, updated_at = ? WHERE user_id = ? AND revision = ?').bind(JSON.stringify(next),new Date().toISOString(),workspaceId,revision).run();

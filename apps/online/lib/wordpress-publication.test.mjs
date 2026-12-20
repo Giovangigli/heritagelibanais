@@ -174,3 +174,72 @@ test('the site event page uses one image and the editor’s explicit registratio
     assert.equal(content.includes('href="https://example.org/places"'),mode==='external');
   }
 });
+
+test('a reserved draft and its transferred attachment survive lost WordPress responses', async () => {
+  const credential = {type:'application-password',username:'studio.owner',password:'fixture-password-1234'};
+  const dossierKey = 'a'.repeat(64);
+  const placeholder = 'hl-studio-reservation-' + dossierKey;
+  const publishedSlug = 'un-recit-2';
+  const image = {mediaId:'photo',bytes:new Uint8Array([1,2,3]),name:'recit.jpg',contentType:'image/jpeg',alt:'Un cèdre'};
+  let attachment;
+  let mediaTransfers = 0;
+  let postStatus = 'draft';
+  const publishPayloads = [];
+  const fetchImpl = async (input, options) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/publication-reservations')) {
+      assert.deepEqual(JSON.parse(options.body), {key:dossierKey,kind:'recit',title:'Un récit'});
+      return Response.json({id:62,status:postStatus,slug:postStatus === 'draft' ? placeholder : publishedSlug,slug_base:'un-recit'});
+    }
+    if (url.pathname.endsWith('/posts')) {
+      assert.equal(options.method, 'GET');
+      assert.equal(url.searchParams.get('slug'), slug);
+      return Response.json([]);
+    }
+    if (url.pathname.endsWith('/media')) {
+      if (options.method === 'GET') return Response.json(attachment ? [attachment] : []);
+      mediaTransfers++;
+      attachment = {id:71,slug:options.body.get('slug'),source_url:'https://heritage-libanais.fr/recit.jpg',mime_type:'image/jpeg'};
+      throw new Error('Response lost after successful media transfer');
+    }
+    assert.equal(url.pathname, '/wp-json/wp/v2/posts/62');
+    const payload = JSON.parse(options.body);
+    publishPayloads.push(payload);
+    if (postStatus === 'draft') {
+      assert.equal(payload.slug, 'un-recit');
+      assert.equal(payload.status, 'publish');
+      postStatus = 'publish';
+      throw new Error('Response lost after successful publication');
+    }
+    assert.equal('slug' in payload, false);
+    assert.equal('status' in payload, false);
+    return Response.json({id:62,status:postStatus,slug:publishedSlug,link:'https://heritage-libanais.fr/un-recit-2/'});
+  };
+
+  const publish = () => publishWordPressPost(credential, story, slug, fetchImpl, [image], null, {dossierKey});
+  await assert.rejects(publish(), /transfert/);
+  await assert.rejects(publish(), /ne répond pas/);
+  const recovered = await publish();
+  assert.equal(recovered.id, 62);
+  assert.equal(recovered.slug, publishedSlug);
+  assert.equal(recovered.reserved, true);
+  assert.equal(mediaTransfers, 1);
+  assert.deepEqual(publishPayloads.map(payload => payload.featured_media), [71, 71]);
+});
+
+test('missing reservation support stops application-password creation while OAuth retains the legacy path', async () => {
+  const credential = {type:'application-password',username:'studio.owner',password:'fixture-password-1234'};
+  const options = {dossierKey:'b'.repeat(64)};
+  let writes = 0;
+  const fetchImpl = async (url, init) => {
+    if (init.method === 'GET') return Response.json([]);
+    if (url.endsWith('publication-reservations')) return Response.json({code:'rest_no_route'}, {status:404});
+    writes++;
+    assert.equal(JSON.parse(init.body).slug, slug);
+    return Response.json({id:36,status:'publish',link:'https://heritage-libanais.fr/' + slug + '/'});
+  };
+  await assert.rejects(publishWordPressPost(credential,story,slug,fetchImpl,[],null,options), /module WordPress/);
+  assert.equal(writes, 0);
+  assert.equal((await publishWordPressPost('token',story,slug,fetchImpl,[],null,options)).id, 36);
+  assert.equal(writes, 1);
+});
