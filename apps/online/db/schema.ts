@@ -94,3 +94,10 @@ export const mailingFlowCancellations=sqliteTable('studio_mailing_flow_cancellat
   updatedAt:text('updated_at').notNull(),
   actorUserId:text('actor_user_id').notNull(),
 },table=>[primaryKey({columns:[table.workspaceId,table.postId,table.stepId]})]);
+
+export const mailingFlowDates=sqliteTable('studio_mailing_flow_dates',{
+  workspaceId:text('workspace_id').notNull(),
+  postId:integer('post_id').notNull(),
+  stepId:text('step_id').notNull(),
+  scheduledDay:text('scheduled_day').notNull(),
+},table=>[primaryKey({columns:[table.workspaceId,table.postId,table.stepId]})]);

@@ -33,7 +33,7 @@ function call(route,{actor=editor,access=editorAccess,env={},db=blockedDb,fetchI
 }
 function database(){
   const sql=new DatabaseSync(':memory:');
-  for(const file of ['0000_productive_mister_fear.sql','0001_past_gressill.sql','0003_event_registrations.sql','0005_brevo_event_lists.sql','0006_brevo_event_registrants.sql','0009_mailing_flow_settings.sql','0010_mailing_flow_cancellations.sql']){
+  for(const file of ['0000_productive_mister_fear.sql','0001_past_gressill.sql','0003_event_registrations.sql','0005_brevo_event_lists.sql','0006_brevo_event_registrants.sql','0009_mailing_flow_settings.sql','0010_mailing_flow_cancellations.sql','0011_mailing_flow_dates.sql']){
     sql.exec(readFileSync(new URL('../drizzle/'+file,import.meta.url),'utf8'));
   }
   const db={prepare(query){
@@ -632,4 +632,23 @@ test('a failed WordPress registration read never appears as zero',async()=>{
   const eventResult=result.events.find(item=>item.id===61);
   assert.equal(eventResult.count,null);
   assert.match(eventResult.error,/indisponible/);
+});
+
+test('a calendar date change delays the shared proposal without submitting it to Brevo',async()=>{
+  const {db}=database();
+  const fetchImpl=async url=>{
+    assert.match(String(url),/wordpress|heritage-libanais\.fr/);
+    return Response.json(published);
+  };
+  const date=new Date(Date.now()+4*86400000).toISOString().slice(0,10);
+  const input={postId:12,flowStep:'story',date};
+  await assert.rejects(call('flow-date',{db,fetchImpl,method:'PUT',body:input,access:{...editorAccess,canScheduleMailing:false}}),{status:403});
+  const moved=await call('flow-date',{db,fetchImpl,method:'PUT',body:input});
+  assert.deepEqual(await moved.json(),{date});
+  const shared=await (await call('content?calendar=1',{db,fetchImpl,access:ownerAccess})).json();
+  assert.equal(shared.calendar[0].steps[0].date,date);
+  assert.equal(shared.calendar[0].steps[0].status,'upcoming');
+  assert.deepEqual(shared.scheduled,[]);
+  const personal=await (await call('content?calendar=1',{db,fetchImpl,access:personalAccess})).json();
+  assert.equal(personal.calendar[0].steps[0].status,'ready');
 });

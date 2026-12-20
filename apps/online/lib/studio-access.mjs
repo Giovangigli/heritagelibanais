@@ -21,8 +21,7 @@ export function resolveStudioAccess(env, user, {localDevelopment = import.meta.e
   }
   if (!ownerUserId || !includesEmail(env.STUDIO_EDITOR_EMAILS, email)) return null;
   return {
-    role:'editor', workspaceUserId:ownerUserId, canManageConnections:false,
-    canScheduleMailing:includesEmail(env.STUDIO_MAILING_EDITOR_EMAILS, email),
+    role:'admin', workspaceUserId:ownerUserId, canManageConnections:true, canScheduleMailing:true,
   };
 }
 

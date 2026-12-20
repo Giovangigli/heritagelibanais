@@ -91,7 +91,7 @@ export async function handleInstagramRequest(path,request,env,{db,access,bodyJso
     return json({jobs:(rows.results||[]).map(row=>JSON.parse(row.state_json))});
   }
   if(path==='/api/instagram/asset'&&request.method==='POST'){
-    if(access.role!=='owner'&&access.role!=='personal')throw fail('La publication Instagram est réservée à l’administrateur.',403);
+    if(!access.canManageConnections)throw fail('La publication Instagram est réservée à l’administrateur.',403);
     const postId=Number(new URL(request.url).searchParams.get('postId'));
     const position=Number(new URL(request.url).searchParams.get('position'));
     const post=await story(postId,fetchImpl);
@@ -106,7 +106,7 @@ export async function handleInstagramRequest(path,request,env,{db,access,bodyJso
     return json({asset:{id,url:uploaded.url,position}});
   }
   if(path==='/api/instagram/publish'&&request.method==='POST'){
-    if(access.role!=='owner'&&access.role!=='personal')throw fail('La publication Instagram est réservée à l’administrateur.',403);
+    if(!access.canManageConnections)throw fail('La publication Instagram est réservée à l’administrateur.',403);
     const input=await bodyJson(request,8192);
     if(input?.confirmed!==true||!Number.isSafeInteger(input.postId)||!Array.isArray(input.assetIds)||input.assetIds.length<2||input.assetIds.length>10||new Set(input.assetIds).size!==input.assetIds.length||input.assetIds.some(id=>typeof id!=='string'||!/^[0-9a-f-]{36}$/i.test(id))||typeof input.caption!=='string'||!input.caption.trim()||input.caption.length>2200||typeof input.requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(input.requestId))throw fail('Relisez les cartes et la légende, puis confirmez la publication.');
     const prior=await db.prepare('SELECT state_json FROM studio_instagram_jobs WHERE request_id = ? AND user_id = ?').bind(input.requestId,userId).first();

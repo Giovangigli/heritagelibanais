@@ -27,17 +27,21 @@
       <a href="#mailing-view" id="home-brevo-link"><strong>Brevo · Newsletter</strong><span id="home-brevo-status">Vérification…</span></a>
       <a href="#instagram-view" id="home-instagram-link"><strong>Instagram · Meta</strong><span id="home-instagram-status">Vérification…</span></a>
     </section>
-    <nav class="studio-tabs" aria-label="Espaces du Studio"><button id="tab-editor" type="button" class="studio-tab active" aria-current="page">Récit</button><button id="tab-event" type="button" class="studio-tab">Événement</button><button id="tab-mailing" type="button" class="studio-tab">Mailing</button><button id="tab-instagram" type="button" class="studio-tab">Instagram</button><button id="tab-statistics" type="button" class="studio-tab">Statistiques</button></nav>
-    <div id="editor-view">
+    <nav class="studio-tabs" aria-label="Espaces du Studio"><button id="tab-editor" type="button" class="studio-tab active" aria-current="page">Récit</button><button id="tab-event" type="button" class="studio-tab">Événement</button><button id="tab-publications" type="button" class="studio-tab">Publications du site</button><button id="tab-statistics" type="button" class="studio-tab">Statistiques</button><button id="tab-mailing" type="button" class="studio-tab">Mailing</button><button id="tab-instagram" type="button" class="studio-tab">Instagram</button></nav>
+    <nav id="event-nav" class="studio-tabs" aria-label="Événements" hidden>
+      <button id="event-create-tab" type="button" class="studio-tab">Créer un événement</button>
+      <button id="event-registrations-tab" type="button" class="studio-tab">Inscriptions</button>
+    </nav>
     <section id="event-registration-overview" class="history event-registration-overview" aria-labelledby="event-registration-title" hidden>
       <div class="event-registration-heading">
         <h2 id="event-registration-title">Inscriptions aux événements</h2>
         <button id="event-registrations-refresh" type="button" class="button secondary">Actualiser</button>
       </div>
-      <p class="hint">Effectif des inscrits par événement publié. Les listes sont privées et les exports CSV réservés au propriétaire du Studio.</p>
+      <p class="hint">Téléchargez les inscrits au format CSV pour chaque événement géré par le Studio ou WordPress.</p>
       <p id="event-registrations-status" class="hint" role="status" aria-live="polite"></p>
       <ul id="event-registrations-list" class="event-registrations-list"></ul>
     </section>
+    <div id="editor-view">
     <section class="workflow" aria-labelledby="workflow-title">
       <div class="section-head"><h2 id="workflow-title">Parcours du dossier</h2><strong id="current-status" aria-live="polite">Nouveau récit</strong></div>
       <ol id="steps" class="steps"></ol>
@@ -212,9 +216,9 @@
       </div>
     </section>
     <section class="history" aria-labelledby="history-title"><h2 id="history-title">Historique des étapes</h2><ol id="history-list"></ol></section>
-    <section class="history" aria-labelledby="publications-title"><h2 id="publications-title">Publications du site</h2><button id="publications-refresh" type="button" class="button secondary">Actualiser</button><p id="publications-status" class="hint" role="status"></p><ul id="publications-list"></ul></section>
     <p class="local-note">Studio privé. Vos dossiers, versions et images sont enregistrés dans votre espace. Le modèle reçoit des aperçus des images. Une validation publie l’article sur WordPress.</p>
     </div>
+    <section id="publications-view" class="history" hidden aria-labelledby="publications-title"><h2 id="publications-title">Publications du site</h2><button id="publications-refresh" type="button" class="button secondary">Actualiser</button><label>Afficher <select id="publications-filter"><option value="publish">En ligne</option><option value="trash">Corbeille</option><option value="">Toutes</option></select></label><p id="publications-status" class="hint" role="status"></p><ul id="publications-list"></ul></section>
     <section id="instagram-view" class="mailing-view" aria-labelledby="instagram-title" hidden>
       <div class="panel-head"><h2 id="instagram-title">Instagram</h2><p>Préparez les cartes du récit publié, relisez le rendu et la légende, puis publiez sur le compte connecté.</p></div>
       <div class="mailing-card">
@@ -245,6 +249,16 @@
       <p id="statistics-status" role="status"></p>
       <h3>Trafic de la dernière semaine complète</h3>
       <div id="statistics-traffic"></div>
+      <details id="statistics-setup" hidden>
+        <summary>Configurer la connexion à Jetpack Stats</summary>
+        <form id="statistics-form">
+          <label>Jeton OAuth WordPress.com
+            <input id="statistics-token" type="password" autocomplete="new-password" minlength="20" maxlength="500" required>
+          </label>
+          <button type="submit" class="button secondary">Vérifier et enregistrer</button>
+        </form>
+        <p id="statistics-setup-status" role="status"></p>
+      </details>
       <h3>Abonnés à la newsletter</h3>
       <div id="statistics-newsletter"></div>
       <h3>Inscriptions par événement</h3>
@@ -254,25 +268,25 @@
       <div class="panel-head"><p class="eyebrow">Mailing</p><h2 id="mailing-title">Calendrier partagé</h2></div>
       <nav class="mail-nav" aria-label="Mailing">
         <button type="button" class="studio-tab active" id="mail-agenda-tab" aria-current="page">Calendrier</button>
-        <button type="button" class="studio-tab" id="mail-editor-tab">Préparer un envoi</button>
         <button type="button" class="studio-tab" id="mail-settings-tab">Réglages</button>
       </nav>
       <section id="mail-agenda">
-        <div class="mailing-card-head"><p class="hint">Tous les récits et événements · Heure de Paris<br>Les dates proposées nécessitent une validation manuelle.</p>
+        <div class="mailing-card-head"><p class="hint">Tous les récits et événements · Heure de Paris<br>Déplacez ou retirez les propositions ici. L’envoi nécessite votre validation. Les campagnes déjà programmées se gèrent dans Brevo.</p>
+        <button class="button primary" id="mail-editor-tab" type="button">+ Préparer un envoi</button>
         <button class="button secondary" id="mail-reload" type="button">Actualiser</button></div>
-        <p id="mail-calendar-status" role="status"></p>
+        <p id="mail-calendar-status" role="status" tabindex="-1"></p>
         <div id="mail-days"></div>
       </section>
       <section id="mail-settings" hidden>
       <details class="mailing-card" id="mail-library">
-        <summary>Modèles des envois</summary>
+        <summary>Envois validés dans le Studio</summary>
         <label>Modèle <select id="mail-model"></select></label>
-        <p class="hint">Exemple fictif. Personnalisez le texte depuis le calendrier.</p>
+        <p class="hint">Ces modèles servent aux annonces, relances et rappels. Vous personnalisez le message et validez l’envoi depuis le calendrier.</p>
         <iframe id="mail-model-frame" title="Exemple du modèle" sandbox></iframe>
       </details>
       <details id="mailing-automation" class="mailing-card">
-        <summary>Modèles d’e-mails automatiques</summary>
-        <p>Maquettes à prévisualiser. Les déclencheurs et la livraison restent à vérifier.</p>
+        <summary>Messages déclenchés par un formulaire</summary>
+        <p>WordPress et Brevo gèrent ces messages individuels lorsqu’une personne s’inscrit ou se désinscrit. Les aperçus ci-dessous montrent les modèles et les réglages se font dans le service qui déclenche le message.</p>
         <label>Modèle <select id="mailing-automation-template"><option value="welcome">Bienvenue dans La Newsletter</option><option value="registration">Confirmation d’inscription à un événement</option><option value="unsubscribe">Confirmation de désinscription de La Newsletter</option></select></label>
         <button id="mailing-automation-preview" type="button" class="button secondary">Prévisualiser le modèle</button>
         <a id="mailing-registration-template" class="button secondary" href="/api/mailing/registration-template" hidden>Télécharger le modèle Brevo</a>

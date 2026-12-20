@@ -42,6 +42,42 @@ async function requestWordPress(connection, url, options, fetchImpl) {
   return payload;
 }
 
+export async function wordpressTraffic(token,fetchImpl=fetch,{includeRanking=true}={}) {
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
+  const sunday=new Date(today+'T12:00:00Z');
+  sunday.setUTCDate(sunday.getUTCDate()-(sunday.getUTCDay()||7));
+  const date=sunday.toISOString().slice(0,10);
+  const api='https://public-api.wordpress.com/rest/v1.1/sites/258376063/stats/';
+  const get=async route=>{
+    const response=await fetchImpl(api+route,{
+      headers:{Authorization:`Bearer ${token}`,Accept:'application/json'},
+      signal:AbortSignal.timeout(12000),redirect:'error',
+    }).catch(()=>{throw failure('WordPress.com ne répond pas pour les statistiques.');});
+    if([401,403].includes(response.status)){
+      throw failure('WordPress.com a refusé la lecture des statistiques. Vérifiez le jeton et ses droits sur le site.',503);
+    }
+    if(!response.ok)throw failure('Jetpack Stats est momentanément indisponible.');
+    return response.json().catch(()=>null);
+  };
+  const ranking=includeRanking?get(`top-posts?period=week&date=${date}&num=1`).catch(()=>null):null;
+  const [visits,top]=await Promise.all([get(`visits?unit=week&quantity=2&date=${date}`),ranking]);
+  const {fields,data}=visits??{};
+  const dateIndex=Array.isArray(fields)?fields.indexOf('period'):-1;
+  const viewIndex=Array.isArray(fields)?fields.indexOf('views'):-1;
+  const visitorIndex=Array.isArray(fields)?fields.indexOf('visitors'):-1;
+  const weeks=Array.isArray(data)?data.filter(Array.isArray)
+    .map(row=>({date:row[dateIndex],views:row[viewIndex],visitors:row[visitorIndex]}))
+    .sort((a,b)=>String(a.date).localeCompare(String(b.date))):[];
+  if(!weeks.length||weeks.some(week=>!/^\d{4}-\d{2}-\d{2}$/.test(week.date)||
+      !Number.isSafeInteger(week.views)||!Number.isSafeInteger(week.visitors)||week.views<0||week.visitors<0)){
+    throw failure('Les compteurs Jetpack sont indisponibles pour cette période.');
+  }
+  const posts=top?.days?.[date]?.postviews;
+  const pages=Array.isArray(posts)?posts.filter(post=>typeof post?.title==='string'&&Number.isSafeInteger(post.views))
+    .slice(0,5).map(({title,views})=>({title,views})):null;
+  return {weeks,date,pages};
+}
+
 async function eventPluginRequest(connection, route, fetchImpl) {
   if (connection?.type !== 'application-password') {
     throw failure('Connectez WordPress avec un mot de passe d’application pour utiliser le module Événements.',409);

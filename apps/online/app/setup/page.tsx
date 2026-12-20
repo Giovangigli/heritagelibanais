@@ -10,7 +10,7 @@ export default async function Setup(){
   const user=await requireChatGPTUser('/setup');
   const access=resolveStudioAccess(env,user);
   if(!access)redirect('/');
-  const hostingManaged=access.role==='owner'&&Boolean(env.N8N_STUDIO_WEBHOOK_TOKEN);
+  const hostingManaged=access.role!=='personal'&&Boolean(env.N8N_STUDIO_WEBHOOK_TOKEN);
   return <main className="setup-shell">
     <Image src="/dist/assets/signature-clair.svg" alt="Héritage Libanais" width={180} height={164} unoptimized/>
     <p className="eyebrow">STUDIO PRIVÉ</p>
