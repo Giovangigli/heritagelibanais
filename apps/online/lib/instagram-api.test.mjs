@@ -36,6 +36,28 @@ test('JPEG dimensions are read from the file, including rejection of bad markers
   assert.equal(jpegDimensions(new Uint8Array([0xff,0xd8,0xff])),null);
 });
 
+test('personal Instagram access ignores the managed token and uses its own connection',async()=>{
+  const ctx=setup();
+  ctx.env.INSTAGRAM_ACCESS_TOKEN='shared-instagram-token';
+  ctx.access={role:'personal',workspaceUserId:'local',canManageConnections:true};
+  const path='/api/instagram/status';
+  let calls=0;
+  const fetchImpl=async url=>{
+    calls++;
+    assert.equal(new URL(url).searchParams.get('access_token'),'personal-instagram-token');
+    return Response.json({id:'12345',username:'personal',account_type:'BUSINESS'});
+  };
+  const missing=await handleInstagramRequest(path,request(path),ctx.env,{...ctx,fetchImpl});
+  assert.deepEqual(await missing.json(),{connected:false,status:'setup',reason:'missing',managed:false});
+  assert.equal(calls,0);
+  const saved=await encryptToken(JSON.stringify({token:'personal-instagram-token'}),ctx.env);
+  ctx.sql.prepare('INSERT INTO studio_connections VALUES (?,?,?)').run('instagram:local',saved,'now');
+  const connected=await (await handleInstagramRequest(path,request(path),ctx.env,{...ctx,fetchImpl})).json();
+  assert.equal(connected.connected,true);
+  assert.equal(connected.managed,false);
+  assert.equal(calls,1);
+});
+
 test('Instagram setup checks the exact account and never exposes the token',async()=>{
   const ctx=setup();const token='IGQV'+('x'.repeat(80));
   const fetchImpl=async url=>{

@@ -47,8 +47,12 @@ async function connection(env,access){
   const row=await database(env).prepare('SELECT encrypted_token FROM studio_connections WHERE user_id = ?').bind(access.workspaceUserId).first();
   return row?decryptToken(row.encrypted_token,env):null;
 }
+function managedWordPressToken(env,access){
+  return access.role==='personal'?null:env.WORDPRESS_ACCESS_TOKEN;
+}
 async function wordpressConnection(env,access){
-  if(env.WORDPRESS_ACCESS_TOKEN)return env.WORDPRESS_ACCESS_TOKEN;
+  const managedToken=managedWordPressToken(env,access);
+  if(managedToken)return managedToken;
   const row=await database(env).prepare('SELECT encrypted_token FROM studio_connections WHERE user_id = ?').bind('wordpress:'+access.workspaceUserId).first();
   if(!row)return null;
   const saved=await decryptToken(row.encrypted_token,env);
@@ -179,11 +183,11 @@ async function publishStudioDossier({env,access,revision,reviewer,preview,fetchI
   }
 }
 
-export async function handleStudioRequest(request,env,user,{fetchImpl=fetch}={}){
+export async function handleStudioRequest(request,env,user,{fetchImpl=fetch,localDevelopment}={}){
   try{
     if(request.method==='POST'&&new URL(request.url).pathname==='/api/events/register')return await registerForPublishedEvent(request,env,r=>bodyJson(r,4096),fetchImpl);
     if(!user?.userId)return json({error:'Reconnectez-vous au Studio.',signInUrl:'/signin-with-chatgpt?return_to=%2F'},401);
-    const access=resolveStudioAccess(env,user);
+    const access=resolveStudioAccess(env,user,{localDevelopment});
     if(!access)throw error('Ce compte n’a pas accès au Studio privé.',403);
     const path=new URL(request.url).pathname;
     if(request.method!=='GET'&&request.headers.get('origin')!==new URL(request.url).origin)throw error('Cette demande ne vient pas du Studio.',403);
@@ -206,16 +210,17 @@ export async function handleStudioRequest(request,env,user,{fetchImpl=fetch}={})
       return json({prompt:value});
     }
     if(path==='/api/publication/status'&&request.method==='GET'){
+      const managed=Boolean(managedWordPressToken(env,access));
       try{
         const token=await wordpressConnection(env,access);
-        if(!token)return json({connected:false,reason:'missing',managed:Boolean(env.WORDPRESS_ACCESS_TOKEN)});
+        if(!token)return json({connected:false,reason:'missing',managed});
         await verifyWordPressToken(token,fetchImpl);
-        return json({connected:true,reason:null,managed:Boolean(env.WORDPRESS_ACCESS_TOKEN)});
-      }catch{return json({connected:false,reason:'unavailable',managed:Boolean(env.WORDPRESS_ACCESS_TOKEN)});}
+        return json({connected:true,reason:null,managed});
+      }catch{return json({connected:false,reason:'unavailable',managed});}
     }
     if(path==='/api/publication/setup'&&request.method==='POST'){
       if(!access.canManageConnections)throw error('La connexion WordPress est réservée à l’administration du Studio.',403);
-      if(env.WORDPRESS_ACCESS_TOKEN)throw error('La connexion WordPress est gérée dans les réglages de l’hébergement.',409);
+      if(managedWordPressToken(env,access))throw error('La connexion WordPress est gérée dans les réglages de l’hébergement.',409);
       const {token,username,password}=await bodyJson(request);
       let credential;
       if(typeof username==='string'||typeof password==='string'){

@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readdirSync,readFileSync} from 'node:fs';
-import {handleStudioRequest,encryptToken,decryptToken} from './studio-api.mjs';
+import {handleStudioRequest as handleRequest,encryptToken,decryptToken} from './studio-api.mjs';
 import {buildCompositionInput,STORY_EDITORIAL_INSTRUCTION,STORY_EDITORIAL_REQUEST_ID} from '../public/private-studio/composition-v2.mjs';
 import {emptyState,saveDossier,createProposal,markReady} from '../public/private-studio/studio-model.mjs';
 const origin='https://studio.example';
 const user={userId:'owner',email:'owner@example.org'};
 const editor={userId:'editor',email:'editor@example.org'};
 const token='test-studio-token-123456789';
+const handleStudioRequest=(request,env,user,options)=>handleRequest(request,env,user,{localDevelopment:true,...options});
 function configureWorkspace(env){
   Object.assign(env,{
     STUDIO_OWNER_EMAIL:'owner@example.org',STUDIO_OWNER_USER_ID:'owner',
@@ -39,6 +40,33 @@ test('requests require identity and same-origin writes before accessing storage 
   const fail=()=>{throw new Error('Unexpected access');};const env={DB:{prepare:fail}};
   assert.equal((await handleStudioRequest(request('/api/status'),env,null,{fetchImpl:fail})).status,401);
   assert.equal((await handleStudioRequest(request('/api/setup','POST',{token},{origin:'https://other.example'}),env,user,{fetchImpl:fail})).status,403);
+});
+test('hosted Studio denies access before touching storage when the owner email is missing or blank',async()=>{
+  const unexpected=()=>assert.fail('Accessed storage or a provider without an owner');
+  for(const ownerEmail of [undefined,'   ']){
+    const env={STUDIO_OWNER_EMAIL:ownerEmail,DB:{prepare:unexpected}};
+    const response=await handleRequest(request('/api/access'),env,user,{fetchImpl:unexpected});
+    assert.equal(response.status,403);
+  }
+});
+test('personal WordPress access uses only its own connection',async()=>{
+  const {env,sql}=setup();
+  env.WORDPRESS_ACCESS_TOKEN='shared-wordpress-token';
+  const statusRequest=request('/api/publication/status');
+  let calls=0;
+  const fetchImpl=async(_url,options)=>{
+    calls++;
+    assert.equal(options.headers.Authorization,'Bearer personal-wordpress-token');
+    return Response.json([]);
+  };
+  const missing=await handleStudioRequest(statusRequest,env,user,{fetchImpl});
+  assert.deepEqual(await missing.json(),{connected:false,reason:'missing',managed:false});
+  assert.equal(calls,0);
+  const saved=await encryptToken('personal-wordpress-token',env);
+  sql.prepare('INSERT INTO studio_connections VALUES (?,?,?)').run('wordpress:'+user.userId,saved,'now');
+  const connected=await handleStudioRequest(statusRequest,env,user,{fetchImpl});
+  assert.deepEqual(await connected.json(),{connected:true,reason:null,managed:false});
+  assert.equal(calls,1);
 });
 test('a connection checks only a poll, encrypts its token and never exposes it in status',async()=>{
   const {env,sql}=setup();const calls=[];
@@ -199,6 +227,7 @@ test('the owner can change the editorial prompt used for the shared workspace’
 });
 test('validation publishes once and Studio can move only its tracked post to WordPress Trash',async()=>{
   const {env,sql}=setup();env.WORDPRESS_ACCESS_TOKEN='server-secret';
+  configureWorkspace(env);
   const dossier={...emptyState().dossier,title:'Le cèdre',sourceText:'Le cèdre est un symbole du Liban.'};
   const state=markReady(createProposal(saveDossier(emptyState(),dossier)));
   sql.prepare('INSERT INTO studio_sessions VALUES (?,?,?,?)').run(user.userId,JSON.stringify(state),1,'now');
@@ -226,6 +255,7 @@ test('validation publishes once and Studio can move only its tracked post to Wor
 test('a story or event with a photo can publish without credit or rights',async(t)=>{
   for(const type of ['recit','evenement'])await t.test(type,async()=>{
     const {env}=setup();
+    configureWorkspace(env);
     env.WORDPRESS_ACCESS_TOKEN='fixture';
     await env.BUCKET.put(user.userId+'/media/visuel',new Uint8Array([137,80,78,71]),{httpMetadata:{contentType:'image/png'}});
     const start=emptyState(type);
@@ -306,6 +336,7 @@ test('the setup action cannot publish a fictitious post to public WordPress',asy
 });
 test('an older Studio publication remains removable after a new dossier replaces the current session',async()=>{
   const {env,sql}=setup();env.WORDPRESS_ACCESS_TOKEN='server-secret';
+  configureWorkspace(env);
   sql.prepare('INSERT INTO studio_wordpress_publications (slug,user_id,post_id,title,type,url,status,created_at) VALUES (?,?,?,?,?,?,?,?)').run('studio-0123456789abcdef01234567',user.userId,222,'Ancien récit','recit','https://heritage-libanais.fr/ancien/','publish','now');
   const response=await handleStudioRequest(request('/api/publication/trash','POST',{revision:0,postId:222}),env,user,{fetchImpl:async(_url,init)=>{assert.equal(init.method,'DELETE');return Response.json({id:222,status:'trash'});}});
   assert.equal(response.status,200);assert.equal((await response.json()).state,null);
@@ -361,6 +392,7 @@ test('publication rejects racing calls and updates the same WordPress post from 
 
 test('resaving the same draft from another tab does not invalidate publication',async()=>{
   const {env,sql}=setup();
+  configureWorkspace(env);
   env.WORDPRESS_ACCESS_TOKEN='test-credential';
   const initial=emptyState();
   const dossier={...initial.dossier,title:'Récit de recette',sourceText:'Texte à publier.'};
