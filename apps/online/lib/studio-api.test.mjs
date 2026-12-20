@@ -113,18 +113,15 @@ test('managed access scopes drafts and media to the workspace and credential set
   assert.deepEqual(new Uint8Array(await restored.arrayBuffer()),image);
   assert.equal((await handleStudioRequest(request('/api/session'),env,{userId:'outsider',email:'outsider@example.org'})).status,403);
   assert.equal((await handleStudioRequest(request('/api/session'),env,{...user,userId:'different-owner'})).status,403);
-  assert.equal((await handleStudioRequest(request('/api/setup','POST',{token}),env,editor)).status,403);
+  assert.equal((await handleStudioRequest(request('/api/setup','POST',{token}),env,editor,{fetchImpl:missingJob})).status,200);
   const ownerAccess=await(await handleStudioRequest(request('/api/access'),env,user)).json();
   const editorAccess=await(await handleStudioRequest(request('/api/access'),env,editor)).json();
   assert.equal(ownerAccess.role,'owner');
-  assert.equal(editorAccess.role,'editor');
-  assert.equal(editorAccess.canManageConnections,false);
-  assert.equal(editorAccess.canScheduleMailing,false);
+  assert.equal(editorAccess.role,'admin');
+  assert.equal(editorAccess.canManageConnections,true);
+  assert.equal(editorAccess.canScheduleMailing,true);
   assert.notEqual(ownerAccess.storageScope,editorAccess.storageScope);
   assert(!JSON.stringify(editorAccess).includes(editor.email));
-  env.STUDIO_MAILING_EDITOR_EMAILS=editor.email;
-  const publisher=await(await handleStudioRequest(request('/api/access'),env,editor)).json();
-  assert.equal(publisher.canScheduleMailing,true);
 });
 test('shared n8n access is gated by managed mode and verifies the actual production workflow',async()=>{
   const {env,sql}=setup();env.N8N_STUDIO_WEBHOOK_TOKEN=token;
@@ -194,19 +191,20 @@ test('AI retouch requests stop at the Studio before reaching n8n', async () => {
   assert.match((await result.json()).error,/directement dans l’aperçu/);
   assert.equal(calls,0);
 });
-test('the owner can change the editorial prompt used for the shared workspace’s next story', async () => {
+test('shared admins can change the editorial prompt used for the shared workspace’s next story', async () => {
   const {env}=setup();
   configureWorkspace(env);
   env.N8N_STUDIO_WEBHOOK_TOKEN=token;
   const settings='/api/story-settings';
   const load=()=>handleStudioRequest(request(settings),env,user);
+  const outsider={userId:'outsider',email:'outsider@example.org'};
   const save=(prompt,actor=user)=>handleStudioRequest(request(settings,'POST',{prompt}),env,actor);
   assert.equal((await (await load()).json()).prompt,STORY_EDITORIAL_INSTRUCTION);
-  assert.equal((await handleStudioRequest(request(settings),env,editor)).status,403);
-  assert.equal((await save('Une modification non autorisée.',editor)).status,403);
+  assert.equal((await handleStudioRequest(request(settings),env,outsider)).status,403);
+  assert.equal((await save('Une modification non autorisée.',outsider)).status,403);
   assert.equal((await save('x'.repeat(4001))).status,400);
   const prompt='Présente chaque période historique en deux phrases.';
-  assert.equal((await (await save(prompt)).json()).prompt,prompt);
+  assert.equal((await (await save(prompt,editor)).json()).prompt,prompt);
   assert.equal((await (await load()).json()).prompt,prompt);
 
   const dossier={title:'Le cèdre',sourceText:'Le cèdre est un symbole du Liban.'};
@@ -291,15 +289,14 @@ test('a story or event with a photo can publish without credit or rights',async(
   });
 });
 
-test('owner configures WordPress once and an editor can use the shared encrypted connection',async()=>{
+test('shared admins can configure and use the encrypted WordPress connection',async()=>{
   const {env,sql}=setup();configureWorkspace(env);
   const secret='wordpress-test-token-long-enough';
   const fetchImpl=async(_url,options)=>{
     assert.equal(options.headers.Authorization,'Bearer '+secret);
     return Response.json([]);
   };
-  assert.equal((await handleStudioRequest(request('/api/publication/setup','POST',{token:secret}),env,editor,{fetchImpl})).status,403);
-  assert.equal((await handleStudioRequest(request('/api/publication/setup','POST',{token:secret}),env,user,{fetchImpl})).status,200);
+  assert.equal((await handleStudioRequest(request('/api/publication/setup','POST',{token:secret}),env,editor,{fetchImpl})).status,200);
   const stored=sql.prepare('SELECT encrypted_token FROM studio_connections WHERE user_id = ?').get('wordpress:owner').encrypted_token;
   assert(!stored.includes(secret));
   const status=await(await handleStudioRequest(request('/api/publication/status'),env,editor,{fetchImpl})).json();
@@ -315,7 +312,7 @@ test('owner stores a site application password encrypted and status never expose
     return url.includes('/users/me')?Response.json({id:3}):Response.json([]);
   };
   const connected=await handleStudioRequest(request('/api/publication/setup','POST',{username:'studio.owner',password}),env,user,{fetchImpl});
-  assert.equal(connected.status,200);
+  assert.equal(connected.status,200,await connected.clone().text());
   const stored=sql.prepare('SELECT encrypted_token FROM studio_connections WHERE user_id = ?').get('wordpress:owner').encrypted_token;
   assert(!stored.includes(password));
   const status=await(await handleStudioRequest(request('/api/publication/status'),env,editor,{fetchImpl})).json();
@@ -420,7 +417,8 @@ test('weekly statistics use the latest complete Paris week and return only aggre
     assert.equal(options.headers.Authorization,'Bearer '+token);
     assert.equal(new Date(date+'T12:00:00Z').getUTCDay(),0);
     if(endpoint.pathname.endsWith('/visits')){
-      assert.equal(endpoint.searchParams.get('num'),'2');
+      assert.equal(endpoint.searchParams.get('quantity'),'2');
+      assert.equal(endpoint.searchParams.get('unit'),'week');
       return Response.json({fields:['period','views','visitors'],data:[['2026-12-14',0,0]]});
     }
     return Response.json({days:{[date]:{postviews:[{title:'Accueil',views:6,extra:'private'}]}}});
@@ -433,4 +431,29 @@ test('weekly statistics use the latest complete Paris week and return only aggre
   const {weeks,pages}=await response.json();
   assert.deepEqual(weeks,[{date:'2026-12-14',views:0,visitors:0}]);
   assert.deepEqual(pages,[{title:'Accueil',views:6}]);
+});
+
+test('Jetpack credentials are verified and stored separately from WordPress publishing credentials',async()=>{
+  const {env,sql}=setup();
+  configureWorkspace(env);
+  const traffic=async(url,options)=>{
+    assert.equal(options.headers.Authorization,'Bearer '+token);
+    return Response.json(url.includes('/visits')?{
+      fields:['period','views','visitors'],data:[['2026-12-14',20,8]],
+    }:{days:{}});
+  };
+  const path='/api/statistics/setup';
+  const refused=await handleStudioRequest(request(path,'POST',{token}),env,editor,{
+    fetchImpl:async()=>new Response(null,{status:403}),
+  });
+  assert.equal(refused.status,503);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM studio_connections').get().count,0);
+  const connected=await handleStudioRequest(request(path,'POST',{token}),env,editor,{fetchImpl:traffic});
+  assert.equal(connected.status,200,await connected.clone().text());
+  const stored=sql.prepare('SELECT user_id,encrypted_token FROM studio_connections').get();
+  assert.equal(stored.user_id,'wordpress-stats:owner');
+  assert.equal(await decryptToken(stored.encrypted_token,env),token);
+  const stats=await handleStudioRequest(request('/api/statistics/traffic'),env,user,{fetchImpl:traffic});
+  assert.equal(stats.status,200);
+  assert.deepEqual((await stats.json()).weeks,[{date:'2026-12-14',views:20,visitors:8}]);
 });

@@ -11,6 +11,6 @@ declare namespace Cloudflare {
     STUDIO_OWNER_EMAIL?: string;
     STUDIO_OWNER_USER_ID?: string;
     STUDIO_EDITOR_EMAILS?: string;
-    STUDIO_MAILING_EDITOR_EMAILS?: string;
+    WORDPRESS_STATS_ACCESS_TOKEN?: string;
   }
 }

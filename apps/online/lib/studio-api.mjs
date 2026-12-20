@@ -7,7 +7,7 @@ import {handleInstagramRequest} from './instagram-api.mjs';
 import {resolveStudioAccess,studioStorageScope} from './studio-access.mjs';
 import {STORY_PUBLICATION_FORMAT} from '../public/private-studio/studio-publication-page.mjs';
 import {contentType,publicationMedia,validate} from '../public/private-studio/studio-model.mjs';
-import {publishWordPressPost,trashWordPressPost,restoreWordPressPost,verifyWordPressToken,verifyWordPressEventPlugin,wordpressEventRegistrations} from './wordpress-publication.mjs';
+import {publishWordPressPost,trashWordPressPost,restoreWordPressPost,verifyWordPressToken,verifyWordPressEventPlugin,wordpressEventRegistrations,wordpressTraffic} from './wordpress-publication.mjs';
 const WEBHOOK='https://giovangigli.app.n8n.cloud/webhook/heritage-studio-draft';
 const MAX_BODY=12*1024*1024;
 const encoder=new TextEncoder();
@@ -296,29 +296,26 @@ export async function handleStudioRequest(request,env,user,{fetchImpl=fetch,loca
       }
       return json({post,state:null,revision:null});
     }
+    if(path==='/api/statistics/setup'&&request.method==='POST'){
+      if(!access.canManageConnections)throw error('Ce réglage est réservé à l’administration du Studio.',403);
+      if(env.WORDPRESS_STATS_ACCESS_TOKEN?.trim())throw error('La connexion aux statistiques est gérée dans les réglages de l’hébergement.',409);
+      const {token}=await bodyJson(request,4096)??{};
+      if(typeof token!=='string'||!/^\S{20,500}$/.test(token.trim()))throw error('Saisissez un jeton OAuth WordPress.com valide.');
+      await wordpressTraffic(token.trim(),fetchImpl,{includeRanking:false});
+      const encrypted=await encryptToken(token.trim(),env);
+      await database(env).prepare('INSERT INTO studio_connections (user_id,encrypted_token,updated_at) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET encrypted_token=excluded.encrypted_token,updated_at=excluded.updated_at')
+        .bind('wordpress-stats:'+access.workspaceUserId,encrypted,new Date().toISOString()).run();
+      return json({connected:true});
+    }
     if(path==='/api/statistics/traffic'&&request.method==='GET'){
-      const token=env.WORDPRESS_STATS_ACCESS_TOKEN || await wordpressConnection(env,access);
-      if(typeof token!=='string'||!token)return json({error:'Connectez un compte WordPress.com autorisé à lire Jetpack Stats.'},503);
-      const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
-      const sunday=new Date(today+'T12:00:00Z');
-      sunday.setUTCDate(sunday.getUTCDate()-(sunday.getUTCDay()||7));
-      const date=sunday.toISOString().slice(0,10);
-      const api='https://public-api.wordpress.com/rest/v1.1/sites/258376063/stats/';
-      const options={headers:{Authorization:`Bearer ${token}`,Accept:'application/json'},signal:AbortSignal.timeout(12000)};
-      const get=async (route,num,fields='')=>{
-        const response=await fetchImpl(`${api}${route}?period=week&date=${date}&num=${num}${fields}`,options);
-        if(!response.ok)throw error('Jetpack Stats est indisponible pour cette connexion.',502);
-        return response.json();
-      };
-      const [visits,top]=await Promise.allSettled([get('visits',2,'&fields=views,visitors'),get('top-posts',1)]);
-      if(visits.status==='rejected')return json({error:'Impossible de récupérer le trafic Jetpack.'},502);
-      const {fields,data}=visits.value;
-      const viewIndex=fields?.indexOf('views')??-1,visitorIndex=fields?.indexOf('visitors')??-1;
-      const weeks=Array.isArray(data)?data.map(row=>({date:row[0],views:row[viewIndex],visitors:row[visitorIndex]})):[];
-      if(!weeks.length||weeks.some(week=>!/^\d{4}-\d{2}-\d{2}$/.test(week.date)||!Number.isInteger(week.views)||!Number.isInteger(week.visitors)))return json({error:'Les compteurs Jetpack sont indisponibles.'},502);
-      const posts=top.status==='fulfilled'?top.value?.days?.[date]?.postviews:undefined;
-      const pages=Array.isArray(posts)?posts.slice(0,5).map(post=>({title:post.title,views:post.views})):null;
-      return json({weeks,date,pages});
+      let token=env.WORDPRESS_STATS_ACCESS_TOKEN?.trim();
+      if(!token){
+        const row=await database(env).prepare('SELECT encrypted_token FROM studio_connections WHERE user_id = ?')
+          .bind('wordpress-stats:'+access.workspaceUserId).first();
+        token=row?await decryptToken(row.encrypted_token,env):await wordpressConnection(env,access);
+      }
+      if(typeof token!=='string'||!token)throw error('Ajoutez un jeton OAuth WordPress.com avec accès aux statistiques dans l’onglet Statistiques.',503);
+      return json(await wordpressTraffic(token,fetchImpl));
     }
     if(path.startsWith('/api/mailing/')){
       const listWordPressRegistrations=async (eventId,afterEmail)=>wordpressEventRegistrations(
@@ -334,7 +331,7 @@ export async function handleStudioRequest(request,env,user,{fetchImpl=fetch,loca
     if(path==='/api/status'&&request.method==='GET')return n8nStatus(env,access,fetchImpl);
     if(path==='/api/setup'&&request.method==='POST'){
       if(!access.canManageConnections)throw error('La connexion n8n est réservée à l’administration du Studio.',403);
-      if(access.role==='owner'&&env.N8N_STUDIO_WEBHOOK_TOKEN)throw error('La connexion n8n est gérée dans les réglages de l’hébergement.',409);
+      if(access.role!=='personal'&&env.N8N_STUDIO_WEBHOOK_TOKEN)throw error('La connexion n8n est gérée dans les réglages de l’hébergement.',409);
       const {token}=await bodyJson(request);
       if(typeof token!=='string'||token.trim().length<16||token.trim().length>256||/[\r\n]/.test(token))throw error('Saisissez le jeton complet du Studio.');
       const clean=token.trim();

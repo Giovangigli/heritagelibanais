@@ -108,7 +108,7 @@ async function renderEventRegistrationExport() {
   const csv = $('event-dossier-registrations-csv');
   if (!csv) return;
   const status = $('event-dossier-registrations-status');
-  const draft = studioAccess.role === 'owner' && contentType(state.dossier) === 'evenement' &&
+  const draft = studioAccess.role !== 'personal' && studioAccess.canManageConnections && contentType(state.dossier) === 'evenement' &&
     state.draft?.wordpressStatus === 'publish' && state.draft.wordpressPostId ? state.draft : null;
   if (registrationExportDraft === draft) return;
   registrationExportDraft = draft;
@@ -152,7 +152,9 @@ async function refreshPublicationList(){
     const response=await fetch('/api/publication/list',{cache:'no-store',signal:AbortSignal.timeout(10000)});
     const result=await response.json();if(!response.ok)throw new Error(result.error||'Liste indisponible.');
     list.replaceChildren();
-    for(const post of result.posts||[]){
+    const filter=$('publications-filter').value;
+    const posts=(result.posts||[]).filter(post=>!filter||post.status===filter);
+    for(const post of posts){
       const item=document.createElement('li');
       const link=document.createElement('a');link.href=post.url;link.target='_blank';link.rel='noopener';link.textContent=(post.type==='evenement'?'Événement · ':'Récit · ')+post.title;
       const label=document.createElement('span');label.textContent=post.status==='publish'?' · En ligne':' · Dans la corbeille';
@@ -171,14 +173,13 @@ async function refreshPublicationList(){
             const response=await fetch('/api/publication/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({postId:post.post_id,revision:cloudRevision})});
             const result=await response.json();if(!response.ok)throw new Error(result.error||'La restauration a échoué.');
             if(result.state){state=result.state;cloudRevision=result.revision;localStorage.setItem(storageKey,JSON.stringify(state));localStorage.setItem(storageKey+'-revision',String(cloudRevision));render();}
-            mailingLoaded = false;
-            await refreshPublicationList();feedback('Publication restaurée sur WordPress.');
-          }catch(error){feedback(error.message,true);}
+            await refreshPublicationList();$('publications-status').textContent='Publication restaurée sur WordPress.';
+          }catch(error){status.textContent=error.message;}
         });item.append(button);
       }
       list.append(item);
     }
-    status.textContent=result.posts?.length?`${result.posts.length} publication(s) créées depuis le Studio.`:'Aucune publication créée depuis le Studio.';
+    status.textContent=posts.length?`${posts.length} publication(s) du Studio.`:'Aucune publication dans cette vue.';
   }catch(error){status.textContent=error.message;}
 }
 
@@ -1488,7 +1489,6 @@ $('validate').addEventListener('click', async () => {
       localStorage.removeItem(storageKey+'-pending');
     }
     render();
-    mailingLoaded = false;
     void refreshPublicationList();
     feedback(updating ? 'Publication mise à jour.' : 'Publié sur le site.');
     focusStep('validation-title');
@@ -1523,14 +1523,18 @@ async function trashPublication(postId){
       localStorage.setItem(storageKey,JSON.stringify(state));localStorage.setItem(storageKey+'-revision',String(cloudRevision));localStorage.removeItem(storageKey+'-pending');
       render();
     }
-    mailingLoaded = false;
-    await refreshPublicationList();feedback('Publication placée dans la corbeille WordPress.');
-  }catch(error){feedback(error.message,true);}finally{$('wordpress-trash').disabled=false;}
+    await refreshPublicationList();
+    const message='Publication placée dans la corbeille WordPress.';
+    if(!$('publications-view').hidden)$('publications-status').textContent=message;
+    else feedback(message);
+  }catch(error){
+    if(!$('publications-view').hidden)$('publications-status').textContent=error.message;
+    else feedback(error.message,true);
+  }finally{$('wordpress-trash').disabled=false;}
 }
 $('wordpress-trash').addEventListener('click',()=>{if(state.draft?.wordpressPostId)trashPublication(state.draft.wordpressPostId);});
 $('publications-refresh').addEventListener('click',refreshPublicationList);
 $('archive').addEventListener('click', () => act(() => archive(state), 'Dossier archivé localement.'));
-let mailingLoaded=false;
 let mailingPosts=[];
 let mailingPreview=null;
 let mailingCanSend=false;
@@ -1902,7 +1906,7 @@ function loadMailingEditor(preferredAudience) {
   $('mailing-external-emails').value=external?.emails||'';
   $('mailing-external-complete').checked=Boolean(external?.complete);
   const csv=$('mailing-registrations-csv');
-  csv.hidden=studioAccess.role!=='owner'||!['studio','wordpress'].includes(post?.registrationSource);
+  csv.hidden=studioAccess.role==='personal'||!studioAccess.canManageConnections||!['studio','wordpress'].includes(post?.registrationSource);
   if(!csv.hidden)csv.href=registrationCsvUrl(post.id);
   const draft=mailingDrafts.get(mailingDraftKey());
   for(const [key,id] of Object.entries(mailingFields)){
@@ -2055,24 +2059,34 @@ async function refreshEventRegistrations(){
   }
 }
 $('event-registrations-refresh').addEventListener('click',()=>void refreshEventRegistrations());
-function mailingTab(name){
-  const mailing=name==='mailing';
-  const editorial=name==='editor'||name==='event';
+function mailingTab(name, eventPage='create'){
+  const event=name==='event';
+  const registrations=event&&eventPage==='registrations';
+  const editorial=name==='editor'||(event&&!registrations);
   $('editor-intro').hidden=!editorial;
   $('editor-view').hidden=!editorial;
-  $('event-registration-overview').hidden=name!=='event';
-  $('mailing-view').hidden=!mailing;
-  $('instagram-view').hidden=name!=='instagram';
+  $('event-nav').hidden=!event;
+  $('event-registration-overview').hidden=!registrations;
+  $('publications-view').hidden=name!=='publications';
   $('statistics-view').hidden=name!=='statistics';
-  for(const section of ['editor','event','mailing','instagram','statistics']){
-    const selected=name===section;
-    const tab=$('tab-'+section);
+  $('mailing-view').hidden=name!=='mailing';
+  $('instagram-view').hidden=name!=='instagram';
+  for(const [id,selected] of [
+    ...['editor','event','publications','statistics','mailing','instagram'].map(section=>['tab-'+section,name===section]),
+    ['event-create-tab',event&&!registrations],['event-registrations-tab',registrations],
+  ]){
+    const tab=$(id);
     tab.classList.toggle('active',selected);
     if(selected)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current');
   }
-  if(mailing&&(!mailingLoaded||!$('mail-agenda').hidden))void mailingRefresh();
-  if(name==='event')void refreshEventRegistrations();
+  if(name==='mailing'){
+    showMailPage('agenda');
+    void mailingRefresh();
+  }
+  if(registrations)void refreshEventRegistrations();
+  if(name==='publications')void refreshPublicationList();
 }
+
 async function mailingJson(path,options={}){
   const response=await fetch(path,{...options,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
   const result=await response.json();
@@ -2130,6 +2144,24 @@ $('tab-statistics').addEventListener('click',()=>{
   void refreshStatistics();
 });
 $('statistics-refresh').addEventListener('click',()=>void refreshStatistics());
+$('statistics-setup').hidden=!studioAccess.canManageConnections;
+$('statistics-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=event.submitter;
+  const status=$('statistics-setup-status');
+  const input=$('statistics-token');
+  button.disabled=true;
+  status.textContent='Vérification auprès de WordPress.com…';
+  try{
+    await mailingJson('/api/statistics/setup',{
+      method:'POST',body:JSON.stringify({token:input.value}),signal:AbortSignal.timeout(15000),
+    });
+    input.value='';
+    status.textContent='Connexion Jetpack Stats enregistrée.';
+    await refreshStatistics();
+  }catch(error){status.textContent=error.message;}
+  finally{button.disabled=false;}
+});
 async function refreshMailingConnection(){
   const request = ++mailingCheckedRequest;
   const status = $('mailing-connection-status');
@@ -2170,8 +2202,9 @@ const mailPages={agenda:'Calendrier partagé',editor:'Préparer un envoi',settin
 function showMailPage(page){
   $('mailing-title').textContent=mailPages[page];
   for(const name of Object.keys(mailPages)){
-    const tab=$('mail-'+name+'-tab');
     $('mail-'+name).hidden=name!==page;
+    if(name==='editor')continue;
+    const tab=$('mail-'+name+'-tab');
     tab.classList.toggle('active',name===page);
     if(name===page)tab.setAttribute('aria-current','page');
     else tab.removeAttribute('aria-current');
@@ -2181,7 +2214,13 @@ for(const page of Object.keys(mailPages)){
   $('mail-'+page+'-tab').addEventListener('click',()=>{
     showMailPage(page);
     if(page==='agenda')void mailingRefresh();
-    if(page==='editor'&&mailingPost())scheduleMailingPreview();
+    if(page==='editor'){
+      $('mailing-post').value='';
+      selectFlowStep(null);
+      selectMailingPost();
+      void loadPublicationFlow();
+      $('mailing-post').focus();
+    }
   });
 }
 $('mail-reload').addEventListener('click',()=>void mailingRefresh());
@@ -2248,6 +2287,8 @@ function renderMailAgenda({calendar,scheduled}){
     title.append(detail);
     row.append(title);
     if(entry.step){
+      const actions=document.createElement('div');
+      actions.className='action-row';
       const open=document.createElement('button');
       open.type='button';
       open.className='button secondary';
@@ -2260,12 +2301,54 @@ function renderMailAgenda({calendar,scheduled}){
         void loadPublicationFlow();
         $('mailing-subject-input').focus();
       });
-      row.append(open);
+      actions.append(open);
+      if(studioAccess.canScheduleMailing){
+        const move=document.createElement('details');
+        const summary=document.createElement('summary');
+        summary.textContent='Déplacer';
+        const form=document.createElement('form');
+        form.className='action-row';
+        const date=document.createElement('input');
+        date.type='date';
+        date.required=true;
+        date.min=today;
+        date.value=entry.date;
+        date.setAttribute('aria-label','Nouvelle date à Paris');
+        const save=document.createElement('button');
+        save.type='submit';save.className='button secondary';save.textContent='Enregistrer la date';
+        form.append(date,save);
+        move.append(summary,form);
+        form.addEventListener('submit',event=>{
+          event.preventDefault();
+          void changeCalendarEntry(entry,'flow-date',{date:date.value},save);
+        });
+        const remove=document.createElement('button');
+        remove.type='button';remove.className='button secondary';remove.textContent='Retirer du calendrier';
+        remove.addEventListener('click',()=>void changeCalendarEntry(entry,'flow-cancellation',{cancelled:true},remove));
+        actions.append(move,remove);
+      }
+      row.append(actions);
     }
     container.append(row);
   }
   $('mail-calendar-status').textContent=days.childElementCount?'':'Aucun envoi à venir.';
   if(history.childElementCount>1)days.append(history);
+}
+
+async function changeCalendarEntry(entry,action,body,button){
+  button.disabled=true;
+  const status=$('mail-calendar-status');
+  try{
+    await mailingJson('/api/mailing/'+action,{
+      method:'PUT',body:JSON.stringify({postId:entry.postId,flowStep:entry.step.id,...body}),
+      signal:AbortSignal.timeout(15000),
+    });
+    await mailingRefresh();
+    const message=body.cancelled?'E-mail retiré du calendrier.':'Date de l’e-mail modifiée.';
+    status.textContent=[message,status.textContent].filter(Boolean).join(' ');
+    status.focus();
+  }catch(error){status.textContent=error.message;}
+  finally{button.disabled=false;}
 }
 
 async function mailingRefresh(){
@@ -2280,7 +2363,6 @@ async function mailingRefresh(){
     const result=await mailingJson('/api/mailing/content?includePastEvents=1&calendar=1',{cache:'no-store',signal:AbortSignal.timeout(12000)});
     if(request!==mailingCatalogueRequest)return;
     mailingPosts=result.posts||[];
-    mailingLoaded = true;
     const preferred=$('mailing-post').value||selectedMailing.postId||'';
     select.replaceChildren(new Option('Choisir une publication',''));
     const groups=[
@@ -2320,6 +2402,10 @@ function mailingShowJob(job){
 }
 $('tab-editor').addEventListener('click',()=>openEditorialWorkspace('recit'));
 $('tab-event').addEventListener('click',()=>openEditorialWorkspace('evenement'));
+$('event-create-tab').addEventListener('click',()=>openEditorialWorkspace('evenement'));
+$('event-registrations-tab').addEventListener('click',()=>mailingTab('event','registrations'));
+$('tab-publications').addEventListener('click',()=>mailingTab('publications'));
+$('publications-filter').addEventListener('change',refreshPublicationList);
 let instagramConnected=false;
 let instagramPrepared=[];
 let instagramPreparedPostId=null;

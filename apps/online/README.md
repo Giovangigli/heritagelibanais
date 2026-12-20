@@ -107,6 +107,12 @@ SIWC establishes identity only; it does not prove workspace membership. Use the 
 
 Use SIWC for account pages, user-specific dashboards, saved records, and write actions tied to the current ChatGPT user. Leave public content anonymous.
 
+## Shared Studio access and Jetpack Stats
+
+`STUDIO_EDITOR_EMAILS` is the existing allowlist for shared Studio administrators. Use the email address verified by Sign in with ChatGPT for each member. Keep `STUDIO_OWNER_EMAIL` and `STUDIO_OWNER_USER_ID` set to the workspace owner so existing shared data stays associated with the same workspace.
+
+To connect Jetpack Stats, use **Statistiques → Configurer la connexion à Jetpack Stats** with a WordPress.com OAuth token that can read the site’s stats. For hosting-managed credentials, set `WORDPRESS_STATS_ACCESS_TOKEN`. The app password used for WordPress publishing and event registration is stored separately.
+
 ## Local D1 migrations
 
 For a D1-backed local preview, generate SQL with `npm run db:generate`. Build once through the Sites skill's build entrypoint (or `npm run build` for standalone use) to generate `dist/server/wrangler.json`, rebuilding if bindings change. From the project root, apply each pending migration in order:

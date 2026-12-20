@@ -43,7 +43,7 @@ function relativeParisDay(timestamp, days) {
 
 const accepted = new Set(['scheduled','submitted']);
 
-export function publicationFlow(post, rules, jobs, now=Date.now()) {
+export function publicationFlow(post, rules, jobs, now=Date.now(), dates=new Map()) {
   const today = parisDay.format(now);
   const eventTime = Date.parse(post.eventDate);
   const canRegister = Boolean(post.registrationSource && post.registrationSource !== 'none');
@@ -58,6 +58,16 @@ export function publicationFlow(post, rules, jobs, now=Date.now()) {
     announcement?.createdAt;
   const stateOf = (id, status, date, detail, config={}) => {
     const {minimumHours, registrationsOpen=false, purpose='announcement', audience='newsletter', existing}=config;
+    const movedDate=dates.get(id);
+    if(movedDate&&['ready','upcoming'].includes(status)){
+      date=movedDate;
+      const outsideWindow=event&&(
+        purpose==='thanks' ? date<relativeParisDay(eventTime,0)
+          : date>=relativeParisDay(eventTime,0)||date>relativeParisDay(eventTime-(minimumHours??0)*3600000,0)
+      );
+      status=outsideWindow?'skipped':date>today?'upcoming':event&&date<today?'skipped':'ready';
+      if(outsideWindow)detail='La date choisie est hors de la fenêtre d’envoi.';
+    }
     const job=jobs.find(job => job.flowStep === id) ?? existing;
     if (job) {
       status = accepted.has(job.status) ? 'submitted' : 'review';
@@ -79,7 +89,7 @@ export function publicationFlow(post, rules, jobs, now=Date.now()) {
     ['first_follow_up', rules.firstFollowUp, 0],
     ['last_call', rules.lastCall, rules.lastCallHours],
   ]) {
-    const date=days && announcedAt ? relativeParisDay(Date.parse(announcedAt),days) : null;
+    const date=days && announcedAt ? dates.get(id) ?? relativeParisDay(Date.parse(announcedAt),days) : null;
     let status='waiting', detail='En attente de l’annonce.';
     if (!days) {status='disabled';detail='Désactivé dans les réglages.';}
     else if (!canRegister || eventTime<=now || eventTime-now < minimumHours*3600000 || (date && date<today)) {
@@ -110,7 +120,7 @@ export function publicationFlow(post, rules, jobs, now=Date.now()) {
     ['last_reminder', -rules.lastReminder, 'reminder'],
     ['thanks', rules.thanks, 'thanks'],
   ]) {
-    const date=days ? relativeParisDay(eventTime,days) : null;
+    const date=days ? dates.get(id) ?? relativeParisDay(eventTime,days) : null;
     const status=!date?'disabled':!canRegister||date<today?'skipped':date===today?'ready':'upcoming';
     const detail={disabled:'Désactivé dans les réglages.',skipped:'Fenêtre passée ou liste d’inscrits indisponible.',
       ready:'Inscrits actuellement confirmés.',upcoming:'Inscrits actuellement confirmés.'}[status];
