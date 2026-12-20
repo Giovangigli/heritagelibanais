@@ -70,6 +70,8 @@ export const instagramAssets = sqliteTable('studio_instagram_assets', {
   postId:integer('post_id').notNull(),
   mediaId:integer('media_id').notNull(),
   url:text('url').notNull(),
+  cleanupSlug:text('cleanup_slug'),
+  cleanupStatus:text('cleanup_status'),
   createdAt:text('created_at').notNull(),
 });
 export const instagramJobs = sqliteTable('studio_instagram_jobs', {

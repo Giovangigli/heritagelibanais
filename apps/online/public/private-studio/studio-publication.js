@@ -2445,7 +2445,7 @@ async function refreshInstagramConnection(){
     instagramConnected=result.connected===true;
     $('instagram-setup').hidden=!studioAccess.canManageConnections||result.managed;
     $('instagram-setup').open=!instagramConnected&&studioAccess.canManageConnections&&!result.managed;
-    status.textContent=instagramConnected?`Connecté à @${result.username}.`:result.reason==='missing'?'Connectez le compte Instagram professionnel pour publier.':result.reason==='account_mismatch'?'Le jeton pointe vers un autre compte Instagram.':'La connexion Meta doit être vérifiée.';
+    status.textContent=instagramConnected?`Connecté à @${result.username}.`:result.reason==='missing'?'Connectez le compte Instagram professionnel pour publier.':result.reason==='account_mismatch'?'Le jeton pointe vers un autre compte Instagram.':result.reason==='expired'?'Le jeton Instagram a expiré. Reconnectez le compte Meta.':result.reason==='permissions'?'Meta a refusé les droits de publication.':'La connexion Meta doit être vérifiée.';
   }catch{instagramConnected=false;status.textContent='La connexion Meta est momentanément indisponible.';}
   $('instagram-publish').disabled=!instagramConnected||instagramPrepared.length<2;
   void refreshConnectionsOverview();
@@ -2476,6 +2476,26 @@ function showInstagramJob(job){
   const title=document.createElement('strong');title.textContent=job.status==='published'?'Carrousel publié':'Envoi à vérifier dans Instagram';box.append(title);
   const line=document.createElement('p');line.textContent=`${job.title} · @${job.username} · ${job.status}`;box.append(line);
   if(job.permalink){const link=document.createElement('a');link.href=job.permalink;link.target='_blank';link.rel='noopener';link.textContent='Voir sur Instagram';box.append(link);}
+  if (job.status === 'published' && job.cleanup?.pending && studioAccess.canManageConnections) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Reprendre le nettoyage des cartes temporaires';
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      const feedback = $('instagram-publish-status');
+      try {
+        const {job: refreshed} = await instagramJson('/api/instagram/cleanup',{
+          method:'POST', body:JSON.stringify({postId:job.postId}), signal:AbortSignal.timeout(60000),
+        });
+        showInstagramJob(refreshed);
+        feedback.textContent = refreshed.cleanup.pending ? 'Certaines cartes restent à nettoyer.' : 'Nettoyage terminé.';
+      } catch (error) {
+        feedback.textContent = error.message;
+        button.disabled = false;
+      }
+    });
+    box.append(button);
+  }
   if(job.error){const message=document.createElement('p');message.textContent=job.error;box.append(message);}
 }
 $('tab-instagram').addEventListener('click',async()=>{

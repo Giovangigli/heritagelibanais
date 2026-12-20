@@ -149,3 +149,17 @@ dans l’ordre prévu. Les références internes historiques restent utilisables
 Le Studio conserve le slug et le permalien renvoyés par WordPress et réutilise
 un média transféré lorsqu’il retrouve sa référence dans la médiathèque.
 Une connexion OAuth continue d’utiliser les slugs historiques.
+
+### Nettoyage des cartes Instagram
+
+Appliquer la migration D1 `0013_instagram_asset_cleanup.sql` avant mise en
+service. Le Studio nettoie les nouvelles pièces jointes temporaires du carrousel
+après confirmation de sa publication par Meta. Une pièce jointe rattachée à un
+article ou dont l’identifiant, le slug ou l’URL ont changé reste en place. Les
+anciens transferts sont conservés. Une suppression non confirmée peut être
+reprise depuis le résultat de la publication, sans renvoyer le carrousel.
+
+Le Studio distingue les jetons signalés comme expirés et les droits refusés par
+Meta. Les droits de publication et de nettoyage suivent le rôle d’administration
+du Studio. La publication réelle et la validation des droits Meta demandent une
+recette dédiée.

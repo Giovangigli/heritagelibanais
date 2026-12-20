@@ -1,5 +1,5 @@
 import {fetchPublishedContent} from './mailing-content.mjs';
-import {uploadWordPressMedia} from './wordpress-publication.mjs';
+import {deleteTemporaryInstagramMedia,uploadWordPressMedia} from './wordpress-publication.mjs';
 
 const GRAPH='https://graph.instagram.com/v27.0';
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -12,7 +12,17 @@ async function graph(path,token,{method='GET',params={},fetchImpl=fetch}={}){
   if(method==='GET')for(const [key,value] of Object.entries({...params,access_token:token}))url.searchParams.set(key,String(value));
   const response=await fetchImpl(url.href,{method,headers:{Accept:'application/json',...(method==='POST'?{'Content-Type':'application/x-www-form-urlencoded'}:{})},...(method==='POST'?{body:new URLSearchParams({...params,access_token:token})}:{}),signal:AbortSignal.timeout(20000)});
   const payload=await response.json().catch(()=>null);
-  if(!response.ok||payload?.error)throw fail([190,10,200].includes(payload?.error?.code)||[401,403].includes(response.status)?'Meta a refusé le jeton ou le droit de publication Instagram.':'Meta a refusé cette opération. Vérifiez le compte et réessayez.',[190,10,200].includes(payload?.error?.code)?401:502);
+  if (!response.ok || payload?.error) {
+    const code = payload?.error?.code;
+    const expired = code === 190 && payload.error.error_subcode === 463;
+    const permissions = [10,200].includes(code) || response.status === 403;
+    const rejected = expired || permissions || code === 190 || response.status === 401;
+    const message = expired ? 'Le jeton Instagram a expiré. Reconnectez le compte Meta.'
+      : permissions ? 'Meta a refusé le droit de publication Instagram.'
+      : rejected ? 'Meta a refusé le jeton Instagram.'
+      : 'Meta a refusé cette opération. Vérifiez le compte et réessayez.';
+    throw Object.assign(fail(message,rejected ? 401 : 502), {reason:expired ? 'expired' : permissions ? 'permissions' : 'rejected'});
+  }
   return payload;
 }
 
@@ -62,6 +72,34 @@ async function saveJob(db,job){
     .bind(job.status,JSON.stringify(job),now(),job.id).run();
 }
 
+async function cleanPublishedAssets(db, job, userId, getConnection, fetchImpl) {
+  const cleanup = {pending:0,deleted:0,retained:0};
+  let credential;
+  for (const id of job.assetIds) {
+    const asset = await db.prepare(
+      'SELECT media_id,url,cleanup_slug,cleanup_status FROM studio_instagram_assets WHERE id = ? AND user_id = ? AND post_id = ?'
+    ).bind(id,userId,job.postId).first();
+    if (!asset?.cleanup_slug) continue;
+    if (asset.cleanup_status) {
+      cleanup[asset.cleanup_status]++;
+      continue;
+    }
+    try {
+      credential ??= await getConnection();
+      const status = await deleteTemporaryInstagramMedia(credential,asset,fetchImpl);
+      await db.prepare(
+        'UPDATE studio_instagram_assets SET cleanup_status = ? WHERE id = ? AND user_id = ? AND post_id = ? AND cleanup_status IS NULL'
+      ).bind(status,id,userId,job.postId).run();
+      cleanup[status]++;
+    } catch {
+      cleanup.pending++;
+    }
+  }
+  job.cleanup = cleanup;
+  await saveJob(db,job);
+  return job;
+}
+
 export async function handleInstagramRequest(path,request,env,{db,access,bodyJson,boundedBody,encryptToken,decryptToken,wordpressConnection,fetchImpl=fetch}){
   const userId=access.workspaceUserId;
   const managedToken=access.role==='personal'?null:env.INSTAGRAM_ACCESS_TOKEN;
@@ -72,7 +110,7 @@ export async function handleInstagramRequest(path,request,env,{db,access,bodyJso
       const account=await profile(saved.token,fetchImpl);
       if(saved.expectedUsername&&account.username.toLowerCase()!==saved.expectedUsername.toLowerCase())return json({connected:false,status:'unavailable',reason:'account_mismatch',managed:saved.managed});
       return json({connected:true,status:'ready',username:account.username,accountType:account.accountType,managed:saved.managed,checkedAt:now()});
-    }catch{return json({connected:false,status:'unavailable',reason:'rejected',managed:Boolean(managedToken)});}
+    }catch(error){return json({connected:false,status:'unavailable',reason:error.reason || 'rejected',managed:Boolean(managedToken)});}
   }
   if(path==='/api/instagram/setup'&&request.method==='POST'){
     if(!access.canManageConnections)throw fail('La connexion Instagram est réservée à l’administration.',403);
@@ -90,6 +128,17 @@ export async function handleInstagramRequest(path,request,env,{db,access,bodyJso
     const rows=await db.prepare('SELECT state_json FROM studio_instagram_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 20').bind(userId).all();
     return json({jobs:(rows.results||[]).map(row=>JSON.parse(row.state_json))});
   }
+  if(path==='/api/instagram/cleanup'&&request.method==='POST'){
+    if(!access.canManageConnections)throw fail('Le nettoyage Instagram est réservé à l’administration.',403);
+    const {postId}=await bodyJson(request,1024);
+    if(!Number.isSafeInteger(postId)||postId<1)throw fail('Référence de publication invalide.');
+    const saved=await db.prepare(
+      "SELECT state_json FROM studio_instagram_jobs WHERE user_id = ? AND post_id = ? AND status = 'published'"
+    ).bind(userId,postId).first();
+    const job=saved ? JSON.parse(saved.state_json) : null;
+    if (!job || !validId(job.mediaId)) throw fail('Instagram n’a pas confirmé cette publication.',409);
+    return json({job:await cleanPublishedAssets(db,job,userId,()=>wordpressConnection(env,access),fetchImpl)});
+  }
   if(path==='/api/instagram/asset'&&request.method==='POST'){
     if(!access.canManageConnections)throw fail('La publication Instagram est réservée à l’administrateur.',403);
     const postId=Number(new URL(request.url).searchParams.get('postId'));
@@ -100,9 +149,10 @@ export async function handleInstagramRequest(path,request,env,{db,access,bodyJso
     const bytes=await boundedBody(request,8_000_000);
     const dimensions=jpegDimensions(bytes);
     if(dimensions?.width!==1080||dimensions?.height!==1350)throw fail('La carte doit mesurer 1080 × 1350 pixels.');
-    const uploaded=await uploadWordPressMedia(await wordpressConnection(env,access),{bytes,contentType:'image/jpeg',name:`instagram-${postId}-${crypto.randomUUID()}.jpg`,alt:`${post.title} — carte ${position}`,credit:'Héritage Libanais'},fetchImpl);
     const id=crypto.randomUUID();
-    await db.prepare('INSERT INTO studio_instagram_assets (id,user_id,post_id,media_id,url,created_at) VALUES (?,?,?,?,?,?)').bind(id,userId,postId,uploaded.id,uploaded.url,now()).run();
+    const slug=`instagram-${postId}-${id}`;
+    const uploaded=await uploadWordPressMedia(await wordpressConnection(env,access),{bytes,contentType:'image/jpeg',name:`${slug}.jpg`,alt:`${post.title} — carte ${position}`,credit:'Héritage Libanais'},fetchImpl,slug);
+    await db.prepare('INSERT INTO studio_instagram_assets (id,user_id,post_id,media_id,url,created_at,cleanup_slug) VALUES (?,?,?,?,?,?,?)').bind(id,userId,postId,uploaded.id,uploaded.url,now(),slug).run();
     return json({asset:{id,url:uploaded.url,position}});
   }
   if(path==='/api/instagram/publish'&&request.method==='POST'){
@@ -153,14 +203,21 @@ export async function handleInstagramRequest(path,request,env,{db,access,bodyJso
       if(!validId(published?.id))throw fail('Meta n’a pas confirmé la publication. Vérifiez le compte Instagram.',502);
       job.mediaId=published.id;
       try{const detail=await graph(`/${published.id}`,saved.token,{params:{fields:'permalink'},fetchImpl});job.permalink=detail.permalink||null;}catch{}
-      job.status='published';await saveJob(db,job);
-      return json({job});
+      job.status='published';
+      job.cleanup={pending:job.assetIds.length,deleted:0,retained:0};
+      await saveJob(db,job);
     }catch(error){
-      if(job.status!=='needs_review')job.status='failed';
+      if(!['needs_review','published'].includes(job.status))job.status='failed';
       job.error=error.message;
       await saveJob(db,job);
       throw error;
     }
+    try {
+      await cleanPublishedAssets(db,job,userId,()=>wordpressConnection(env,access),fetchImpl);
+    } catch {
+      // The confirmed Instagram publication stays published when cleanup must be retried.
+    }
+    return json({job});
   }
   return null;
 }

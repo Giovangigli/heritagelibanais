@@ -191,8 +191,33 @@ async function uploadMedia(connection, image, fetchImpl, slug) {
   return publishedMedia(payload, image);
 }
 
-export async function uploadWordPressMedia(connection,image,fetchImpl=fetch){
-  return uploadMedia(connection,image,fetchImpl);
+export async function uploadWordPressMedia(connection,image,fetchImpl=fetch,slug){
+  return uploadMedia(connection,image,fetchImpl,slug);
+}
+
+export async function deleteTemporaryInstagramMedia(connection,asset,fetchImpl=fetch) {
+  if (!Number.isSafeInteger(asset.media_id) || asset.media_id < 1 ||
+      !/^instagram-[1-9][0-9]*-[a-f0-9-]{36}$/.test(asset.cleanup_slug)) return 'retained';
+  const {api} = wordpressAccess(connection);
+  const url = `${api}/media/${asset.media_id}`;
+  let media;
+  try {
+    media = await requestWordPress(connection, url + '?context=edit', {method:'GET'}, fetchImpl);
+  } catch (error) {
+    if (error.wordpressStatus === 404 && error.wordpressCode === 'rest_post_invalid_id') return 'deleted';
+    throw error;
+  }
+  if (media?.id !== asset.media_id || media.slug !== asset.cleanup_slug || media.source_url !== asset.url ||
+      ![null,0].includes(media.post)) return 'retained';
+  try {
+    const deleted = await requestWordPress(connection, url + '?force=true', {method:'DELETE'}, fetchImpl);
+    if (deleted?.deleted !== true || deleted.previous?.id !== asset.media_id) {
+      throw failure('WordPress n’a pas confirmé le nettoyage de la carte Instagram.');
+    }
+  } catch (error) {
+    if (error.wordpressStatus !== 404 || error.wordpressCode !== 'rest_post_invalid_id') throw error;
+  }
+  return 'deleted';
 }
 
 export async function publishWordPressPost(connection, proposal, slug, fetchImpl = fetch, media = [], postId = null, options = {}) {
