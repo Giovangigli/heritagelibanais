@@ -24,8 +24,8 @@ function image(url, alt, credit) {
   if (!safe) return '';
   return `<img src="${escapeHtml(safe)}" alt="${escapeHtml(alt || '')}" width="560" style="display:block;width:100%;height:auto;border:0;background:${COLORS.mist}">${credit ? `<p style="margin:6px 0 22px;color:#5C675E;font:12px/1.4 Arial,sans-serif">${escapeHtml(credit)}</p>` : ''}`;
 }
-function shell(kicker, title, body, previewText, {eventNotice = false, subscription = true, pictogram} = {}) {
-  const section = eventNotice ? 'Nos rencontres' : 'La Newsletter';
+function shell(kicker, title, body, previewText, {eventNotice = false, subscription = true, pictogram, sectionLabel} = {}) {
+  const section = sectionLabel || (eventNotice ? 'Nos rencontres' : 'La Newsletter');
   const icon = pictogram && Object.hasOwn(EVENT_ICONS, pictogram) ? pictogram : DEFAULT_PICTOGRAM;
   const unsubscribe = subscription && !eventNotice
     ? `<br><a href="{{ unsubscribe }}" style="color:${COLORS.ink}">Se désinscrire de la Newsletter</a>`
@@ -54,6 +54,15 @@ function shell(kicker, title, body, previewText, {eventNotice = false, subscript
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
 </body></html>`;
+}
+
+export function renderWeeklyReportEmail({period, metrics, pages, note}) {
+  const title = 'Le bilan de la semaine';
+  const previewText = `Les chiffres d’Héritage Libanais · ${period}`;
+  const heading = label => `<h2 style="margin:24px 0 12px;color:${COLORS.ink};font:600 22px/1.2 Georgia,serif">${escapeHtml(label)}</h2>`;
+  const table = entries => `<table width="100%" cellspacing="0" cellpadding="0">${entries.map(({label, value}) => row(label, String(value))).join('')}</table>`;
+  const body = table(metrics) + (pages.length ? heading('Pages les plus consultées') + table(pages) : '') + (note ? paragraph(note) : '');
+  return {subject: `Héritage Libanais — bilan du ${period}`, previewText, html: shell(period, title, body, previewText, {subscription: false, sectionLabel: 'Bilan du site'})};
 }
 
 export function renderStoryEmail(input) {

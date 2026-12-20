@@ -2027,7 +2027,8 @@ function mailingTab(name){
   $('event-registration-overview').hidden=name!=='event';
   $('mailing-view').hidden=!mailing;
   $('instagram-view').hidden=name!=='instagram';
-  for(const section of ['editor','event','mailing','instagram']){
+  $('statistics-view').hidden=name!=='statistics';
+  for(const section of ['editor','event','mailing','instagram','statistics']){
     const selected=name===section;
     const tab=$('tab-'+section);
     tab.classList.toggle('active',selected);
@@ -2042,6 +2043,57 @@ async function mailingJson(path,options={}){
   if(!response.ok)throw Object.assign(new Error(result.error||result.job?.error||'Cette action est momentanément indisponible.'),{job:result.job,status:response.status});
   return result;
 }
+async function refreshStatistics(){
+  const button=$('statistics-refresh');
+  if(button.disabled)return;
+  button.disabled=true;
+  const status=$('statistics-status');
+  status.textContent='Chargement…';
+  const date=value=>new Intl.DateTimeFormat('fr-FR',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(value+'T12:00:00Z'));
+  const traffic=({weeks,date:end,pages})=>{
+    const current=weeks.at(-1),previous=weeks.at(-2);
+    const change=metric=>previous
+      ? ` (${new Intl.NumberFormat('fr-FR',{signDisplay:'exceptZero'}).format(current[metric]-previous[metric])})`
+      : '';
+    return [
+      `Du ${date(current.date)} au ${date(end)}`,
+      `Pages vues · ${current.views}${change('views')}`,
+      `Visiteurs uniques · ${current.visitors}${change('visitors')}`,
+      ...(pages?.length?pages.map(page=>`${page.title} · ${page.views} vues`):['Classement des pages indisponible.']),
+    ];
+  };
+  const display=async (id,path,format)=>{
+    const target=$(id);
+    target.replaceChildren();
+    try{
+      const lines=format(await mailingJson(path));
+      const list=document.createElement('ul');
+      for(const line of lines){
+        const item=document.createElement('li');
+        item.textContent=line;
+        list.append(item);
+      }
+      target.append(list);
+    }catch(error){target.textContent=error.message;}
+  };
+  try{
+    await Promise.all([
+      display('statistics-traffic','/api/statistics/traffic',traffic),
+      display('statistics-newsletter','/api/mailing/newsletter-count',({count})=>[`${count} abonnés (total Brevo)`]),
+      display('statistics-events','/api/mailing/registrations/overview',({events})=>events.length
+        ? events.map(event=>`${event.title} · ${event.count===null?'compteur indisponible':event.count}`)
+        : ['Aucun événement publié.']),
+    ]);
+  }finally{
+    status.textContent='';
+    button.disabled=false;
+  }
+}
+$('tab-statistics').addEventListener('click',()=>{
+  mailingTab('statistics');
+  void refreshStatistics();
+});
+$('statistics-refresh').addEventListener('click',()=>void refreshStatistics());
 async function refreshMailingConnection(){
   const request = ++mailingCheckedRequest;
   const status = $('mailing-connection-status');

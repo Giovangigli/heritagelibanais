@@ -381,6 +381,14 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
   const serverKey=role==='owner'||role==='editor'?env.BREVO_API_KEY?.trim():null;
   const connectionManaged=Boolean(serverKey);
   const connectionKey=()=>serverKey||storedKey(db,env,workspaceUserId,decryptToken);
+  if(path==='/api/mailing/newsletter-count'&&request.method==='GET'){
+    const key=await connectionKey();
+    if(!key)throw failure('La connexion Brevo est indisponible.',503);
+    await expectedAccount(key,fetchImpl);
+    const list=await brevo(key,`/contacts/lists/${NEWSLETTER_LIST}`,{fetchImpl});
+    if(list?.id!==NEWSLETTER_LIST||!Number.isSafeInteger(list.totalSubscribers))throw failure('Le compteur Brevo est indisponible.',502);
+    return json({count:list.totalSubscribers});
+  }
   if(path==='/api/mailing/content'&&request.method==='GET'){
     const includePastEvents=new URL(request.url).searchParams.get('includePastEvents')==='1';
     const posts=await fetchPublishedContent(fetchImpl,{includePastEvents});

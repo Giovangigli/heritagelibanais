@@ -27,7 +27,7 @@
       <a href="#mailing-view" id="home-brevo-link"><strong>Brevo · Newsletter</strong><span id="home-brevo-status">Vérification…</span></a>
       <a href="#instagram-view" id="home-instagram-link"><strong>Instagram · Meta</strong><span id="home-instagram-status">Vérification…</span></a>
     </section>
-    <nav class="studio-tabs" aria-label="Espaces du Studio"><button id="tab-editor" type="button" class="studio-tab active" aria-current="page">Récit</button><button id="tab-event" type="button" class="studio-tab">Événement</button><button id="tab-mailing" type="button" class="studio-tab">Mailing</button><button id="tab-instagram" type="button" class="studio-tab">Instagram</button></nav>
+    <nav class="studio-tabs" aria-label="Espaces du Studio"><button id="tab-editor" type="button" class="studio-tab active" aria-current="page">Récit</button><button id="tab-event" type="button" class="studio-tab">Événement</button><button id="tab-mailing" type="button" class="studio-tab">Mailing</button><button id="tab-instagram" type="button" class="studio-tab">Instagram</button><button id="tab-statistics" type="button" class="studio-tab">Statistiques</button></nav>
     <div id="editor-view">
     <section id="event-registration-overview" class="history event-registration-overview" aria-labelledby="event-registration-title" hidden>
       <div class="event-registration-heading">
@@ -236,6 +236,17 @@
         <div id="instagram-job" class="mailing-job" hidden></div>
       </div>
       <div class="mailing-card"><h3>Reel</h3><p>En préparation</p></div>
+    </section>
+    <section id="statistics-view" class="panel" hidden aria-labelledby="statistics-title">
+      <div class="panel-head"><h2 id="statistics-title">Statistiques du site</h2></div>
+      <button id="statistics-refresh" type="button">Actualiser</button>
+      <p id="statistics-status" role="status"></p>
+      <h3>Trafic de la dernière semaine complète</h3>
+      <div id="statistics-traffic"></div>
+      <h3>Abonnés à la newsletter</h3>
+      <div id="statistics-newsletter"></div>
+      <h3>Inscriptions par événement</h3>
+      <div id="statistics-events"></div>
     </section>
     <section id="mailing-view" class="mailing-view" aria-labelledby="mailing-title" hidden>
       <div class="panel-head"><p class="eyebrow">Mailing</p><h2 id="mailing-title">Calendrier partagé</h2></div>
