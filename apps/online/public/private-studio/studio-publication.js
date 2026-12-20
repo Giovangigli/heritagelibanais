@@ -1,6 +1,6 @@
 import {composeMail,EVENT_MAILS,renderAutomationPreview} from './brevo-email.mjs';
 import {eventIconPreviewUrl,renderEventPage} from './studio-event-page.mjs';
-import { workflowStepIndex, emptyState, emptyEvent, contentType, EVENT_ICONS, eventIcon, eventPreviewMatches, separateDossiers, eventDetails, dossierGaps, hasIntake, saveDossier, createProposal, proposalSlides, publicationMedia, archive, createStudioSession, requestStudioComposition } from './studio-model.mjs';
+import { workflowStepIndex, emptyState, emptyEvent, contentType, EVENT_ICONS, eventIcon, eventPreviewMatches, separateDossiers, eventDetails, dossierGaps, hasIntake, saveDossier, createProposal, proposalSlides, publicationMedia, publicationTextIssue, archive, createStudioSession, requestStudioComposition } from './studio-model.mjs';
 import { buildCompositionInput, storyCreationIssue, applyCompositionResponse, compositionToLegacy, editCompositionCard, ensureComposition, validateCompositionState, CARD_BACKGROUNDS, MEDIA_COUNTS, STORY_GABARITS, suggestImageLayout } from './composition-v2.mjs';
 import {renderStoryPreview, renderStoryTemplate} from './studio-publication-page.mjs';
 import {renderInstagramJpeg} from './studio-instagram-render.mjs';
@@ -34,8 +34,10 @@ try {
     }
   }
 } catch { /* The online draft can still be restored. */ }
-// Older cached HTML may still contain the former retouch controls.
+// Older cached HTML may still contain the former retouch controls and history.
 for (const id of ['correction-panel', 'accept-revision', 'instruction-feedback']) $(id)?.remove();
+$('history-list')?.closest('section')?.remove();
+$('editor-view').querySelector('.local-note')?.remove();
 $('admin-connection-link').hidden = !studioAccess.canManageConnections;
 $('admin-connection-link').textContent = 'Réglages';
 $('mailing-confirmation').hidden = !studioAccess.canScheduleMailing;
@@ -136,12 +138,12 @@ async function renderEventRegistrationExport() {
 
 async function refreshWordPressConnection(){
   const status=$('wordpress-connection-status');
-  status.textContent='Vérification de la connexion WordPress…';
+  status.textContent='';
   try{
     const response=await fetch('/api/publication/status',{cache:'no-store',signal:AbortSignal.timeout(12000)});
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||'Connexion indisponible.');
-    status.textContent=result.connected?'WordPress est connecté. La validation publiera immédiatement.':result.reason==='missing'?'La connexion WordPress doit être configurée avant publication.':'La connexion WordPress doit être vérifiée par l’administrateur.';
+    status.textContent=result.connected?'':result.reason==='missing'?'La connexion WordPress doit être configurée avant publication.':'La connexion WordPress doit être vérifiée par l’administrateur.';
     $('wordpress-setup').hidden=!studioAccess.canManageConnections||result.managed||result.connected;
   }catch{status.textContent='La connexion WordPress est momentanément indisponible.';}
 }
@@ -276,7 +278,8 @@ function resetDossier() {
   $('dossier-details').open = false;
   setForm(); updateGaps(); render(); syncGenerationControls();
   $('reset-notice').hidden = false;
-  feedback('Le dossier de cet atelier est prêt.');
+  feedback('');
+  feedback('', false, 'publication-feedback');
   form.elements.sourceText.focus();
 }
 function undoReset() {
@@ -317,6 +320,7 @@ function openEditorialWorkspace(type) {
     $('final-confirmation').checked = false;
     feedback('');
     feedback('', false, 'compose-feedback');
+    feedback('', false, 'publication-feedback');
     setForm(); updateGaps({save:false}); render(); syncGenerationControls();
     void restoreSavedMedia();
   }
@@ -342,7 +346,6 @@ async function saveCloudSession() {
   cloudSaving = true;
   cloudPending = false;
   let saved = false;
-  $('cloud-save-status').textContent = 'Enregistrement du dossier…';
   try {
     const response = await fetch('/api/session', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:structuredClone(state),revision:cloudRevision}),signal:AbortSignal.timeout(10000)});
     const result = await response.json();
@@ -353,7 +356,7 @@ async function saveCloudSession() {
     cloudRevision = result.revision;
     localStorage.setItem(storageKey + '-revision', String(cloudRevision));
     if (!cloudPending) localStorage.removeItem(storageKey + '-pending');
-    $('cloud-save-status').textContent = 'Dossier et versions enregistrés dans votre espace privé.';
+    $('cloud-save-status').textContent = '';
     saved = true;
   } catch (error) {
     cloudPending = true;
@@ -419,7 +422,7 @@ async function restoreSavedMedia() {
   if(state.proposals.length)render();
 }
 function feedback(message, error = false, id = 'message') {
-  const target = $(id);
+  const target = $(id) || $('message');
   target.textContent = message;
   target.classList.toggle('error', error);
   if (id === 'compose-feedback') target.hidden = !message;
@@ -455,7 +458,7 @@ function focusStep(id) {
   target.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   target.focus({ preventScroll: true });
 }
-function act(operation, success) {
+function act(operation, success = '') {
   try {
     state = operation();
     selectedVersion = state.proposals.at(-1)?.number || 0;
@@ -752,6 +755,7 @@ function publicationPreview() {
 }
 function manualEdit(transform, rerenderEditor = false) {
   const entry = currentProposal(); if (!entry) return;
+  feedback('', false, 'publication-feedback');
   cancelGeneration('Vous avez modifié la version : la réponse en attente sera ignorée.');
   discardResetUndo();
   try {
@@ -786,14 +790,16 @@ function updateProposalGaps(entry) {
     : proposalSlides(entry).some(slide => slide.mediaItems.some(item => !mediaUrls.has(item.id)));
   const note = $('validation-gaps');
   const outdated = eventPreviewOutdated(entry);
+  const textIssue = publicationTextIssue(entry);
   const invalidRetouch = pendingRevision() && manualCompositionIssues(entry.output.composition).length > 0;
   note.textContent = outdated ? 'La saisie a changé. Actualisez l’aperçu avant de publier.' : versionGaps.length
     ? 'Informations manquantes dans cette proposition (' + versionGaps.join(', ') + '). Complétez-la avant de continuer.'
+    : textIssue ? textIssue
     : missingPhotos ? 'Rattachez les photos de cette version avant de publier.'
     : invalidRetouch ? 'Vérifiez les retouches signalées dans l’éditeur avant de publier.'
     : '';
   note.hidden = !note.textContent;
-  const blocked = invalidRetouch || versionGaps.length > 0 || missingPhotos || outdated;
+  const blocked = invalidRetouch || versionGaps.length > 0 || missingPhotos || outdated || Boolean(textIssue);
   $('validate').disabled = publishing || Boolean(session.active) || blocked;
   $('validate').textContent = state.draft?.wordpressStatus === 'publish'
     ? 'Mettre à jour sur le site' : 'Publier sur le site';
@@ -1133,13 +1139,6 @@ function render() {
     $('wordpress-trash').hidden = !live;
     $('draft-details').textContent = 'Version V' + draft.version + ' · Validée par ' + draft.reviewer + ' · ' + 'Article WordPress n°' + draft.wordpressPostId;
   }
-  const history = $('history-list'); history.replaceChildren();
-  state.history.slice().reverse().forEach((event) => {
-    const li = document.createElement('li');
-    const strong = document.createElement('strong'); strong.textContent = event.status;
-    const time = document.createElement('time'); time.dateTime = event.at; time.textContent = new Date(event.at).toLocaleString('fr-FR');
-    li.append(strong, document.createTextNode(event.note + ' · '), time); history.append(li);
-  });
 }
 function wordpressPreviewStyles(extra = []) {
   const local = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
@@ -1279,7 +1278,7 @@ function prepareSiteEvent(dossier) {
   const image = publicationMedia(dossier)[0];
   if (dossier.eventVisualMode === 'photo' && !image) throw new Error('Importez une image ou choisissez un autre visuel.');
   if (image && !mediaUrls.has(image.id)) throw new Error('Rattachez « ' + image.name + ' » pour vérifier son rendu.');
-  const prepared = act(() => createProposal(saveDossier(state, dossier), output), 'Aperçu du site prêt à relire.');
+  const prepared = act(() => createProposal(saveDossier(state, dossier), output));
   if (prepared) {
     $('final-confirmation').checked = false;
     focusStep('review-title');
@@ -1287,6 +1286,7 @@ function prepareSiteEvent(dossier) {
 }
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
+  feedback('', false, 'publication-feedback');
   const dossier = readDossier();
   const showComposeFeedback = (message, error = false) => feedback(message, error, 'compose-feedback');
   if (!hasIntake(dossier)) return showComposeFeedback(
@@ -1327,7 +1327,7 @@ form.addEventListener('submit', async (event) => {
       if (!state.proposals.length) $('proposal-empty').textContent = messages.join(' ') || 'Le modèle demande une précision avant de composer les cartes.';
       return;
     }
-    const prepared = act(() => createProposal(saveDossier(state, dossier), output), 'Proposition prête à relire.');
+    const prepared = act(() => createProposal(saveDossier(state, dossier), output));
     showComposeFeedback('');
     updateGaps();
     if (prepared) $('final-confirmation').checked = false;
@@ -1399,6 +1399,7 @@ dropZone.addEventListener('dragover', (event) => { event.preventDefault(); dropZ
 dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
 dropZone.addEventListener('drop', (event) => { event.preventDefault(); dropZone.classList.remove('drag-over'); addFiles(event.dataTransfer.files); });
 $('version-select').addEventListener('change', (event) => {
+  feedback('', false, 'publication-feedback');
   const requestedVersion=Number(event.target.value);
   cancelGeneration('La version affichée a changé : la réponse en attente sera ignorée.');
   $('final-confirmation').checked = false;
@@ -1446,6 +1447,7 @@ $('card-remove').addEventListener('click',()=>manualEdit((comp)=>{
 },true));
 $('discard-revision').addEventListener('click', () => {
   delete state.manualDraft;
+  feedback('', false, 'publication-feedback');
   $('final-confirmation').checked = false;
   persist();
   render();
@@ -1456,21 +1458,29 @@ $('cancel-generation').addEventListener('click',()=>cancelGeneration());
 $('reset-dossier').addEventListener('click', resetDossier);
 $('undo-reset').addEventListener('click', undoReset);
 $('validate').addEventListener('click', async () => {
-  if (!$('final-confirmation').checked) return feedback('Confirmez la relecture du texte et des visuels.', true);
+  const showPublicationFeedback = (message, error = false) => feedback(message, error, 'publication-feedback');
+  if (!$('final-confirmation').checked) {
+    $('final-confirmation').focus();
+    return showPublicationFeedback('Cochez la case pour confirmer la relecture et la publication.', true);
+  }
   if (publishing || $('validate').disabled || $('validation-panel').hidden) return;
   if (cloudConflict) return showSessionConflict(true);
   const preview = structuredClone(publicationPreview());
   publishing = true;
   $('studio-workspace').inert = true;
   const button=$('validate');button.disabled=true;const updating=state.draft?.wordpressStatus==='publish';
-  feedback(updating?'Mise à jour sur WordPress en cours…':'Publication sur WordPress en cours…');
+  showPublicationFeedback(updating?'Mise à jour sur WordPress en cours…':'Publication sur WordPress en cours…');
   try {
     clearTimeout(cloudSaveTimer);
     while(cloudSaving) await new Promise(resolve=>setTimeout(resolve,50));
-    if (cloudConflict) return showSessionConflict(true);
+    if (cloudConflict) {
+      showPublicationFeedback('');
+      return showSessionConflict(true);
+    }
     const response=await fetch('/api/publication/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:cloudRevision,preview}),signal:AbortSignal.timeout(25000)});
     const result=await response.json();
     if (result.code==='session_conflict') {
+      showPublicationFeedback('');
       persist();
       return showSessionConflict(true);
     }
@@ -1490,9 +1500,9 @@ $('validate').addEventListener('click', async () => {
     }
     render();
     void refreshPublicationList();
-    feedback(updating ? 'Publication mise à jour.' : 'Publié sur le site.');
+    showPublicationFeedback('');
     focusStep('validation-title');
-  } catch(error) { feedback(error.message,true); }
+  } catch(error) { showPublicationFeedback(error.message,true); }
   finally {
     publishing = false;
     $('studio-workspace').inert = false;

@@ -177,7 +177,7 @@
         <section id="publication-panel" class="panel publication-panel" aria-labelledby="validation-title" hidden>
           <div class="panel-head"><p class="eyebrow">Étape 03</p><h2 id="validation-title" tabindex="-1">Publication sur le site</h2></div>
           <div id="validation-panel" hidden>
-            <p id="wordpress-connection-status" class="hint" role="status">Vérification de la connexion WordPress…</p>
+            <p id="wordpress-connection-status" class="hint" role="status"></p>
             <details id="wordpress-setup" hidden><summary>Connecter WordPress</summary><p class="hint">Réglage réservé à l’administrateur. Dans WordPress, ouvrez Utilisateurs → Profil, puis créez un mot de passe d’application nommé « Studio Héritage Libanais ». Cette connexion est enregistrée chiffrée côté serveur et peut être révoquée dans WordPress.</p><label>Identifiant WordPress <input id="wordpress-username" type="text" autocomplete="username"></label><label>Mot de passe d’application <input id="wordpress-password" type="password" autocomplete="new-password"></label><button id="wordpress-connect" type="button" class="button secondary">Vérifier et enregistrer</button><details><summary>Utiliser un jeton OAuth existant</summary><label>Jeton WordPress.com <input id="wordpress-token" type="password" autocomplete="new-password"></label></details></details>
             <details id="publication-image-metadata" class="publication-image-metadata" hidden>
               <summary>Crédits et droits des images (facultatif)</summary>
@@ -185,6 +185,7 @@
             </details>
             <label class="confirmation"><input id="final-confirmation" type="checkbox"> J’ai relu l’aperçu et je confirme la publication sur le site.</label>
             <div class="action-row"><button id="validate" type="button" class="button primary">Publier sur le site</button></div>
+            <p id="publication-feedback" class="feedback" role="status" aria-live="polite"></p>
           </div>
           <div id="draft-panel" class="publication-result" hidden>
             <div class="publication-status">
@@ -215,8 +216,6 @@
         <button id="session-load-online" type="button" class="button secondary">Charger le brouillon en ligne</button>
       </div>
     </section>
-    <section class="history" aria-labelledby="history-title"><h2 id="history-title">Historique des étapes</h2><ol id="history-list"></ol></section>
-    <p class="local-note">Studio privé. Vos dossiers, versions et images sont enregistrés dans votre espace. Le modèle reçoit des aperçus des images. Une validation publie l’article sur WordPress.</p>
     </div>
     <section id="publications-view" class="history" hidden aria-labelledby="publications-title"><h2 id="publications-title">Publications du site</h2><button id="publications-refresh" type="button" class="button secondary">Actualiser</button><label>Afficher <select id="publications-filter"><option value="publish">En ligne</option><option value="trash">Corbeille</option><option value="">Toutes</option></select></label><p id="publications-status" class="hint" role="status"></p><ul id="publications-list"></ul></section>
     <section id="instagram-view" class="mailing-view" aria-labelledby="instagram-title" hidden>

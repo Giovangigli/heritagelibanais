@@ -132,7 +132,7 @@ async function publishStudioDossier({env,access,revision,reviewer,preview,fetchI
     if(state?.schema!==1||!state.dossier||!Array.isArray(state.proposals)||!state.proposals.length||!Array.isArray(state.history))throw error('L’aperçu du dossier est invalide.',400);
     let next;
     try{next=validate(state,reviewer);}catch(e){throw error(e.message,409);}
-    const proposal=state.proposals.at(-1);
+    const proposal=next.proposals.at(-1);
     const type=contentType(proposal.basis);
     const first=state.proposals[0];
     const dossierHash=await publicationHash([workspaceId,type,first.at,first.number]);

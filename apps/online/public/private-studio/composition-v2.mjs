@@ -732,10 +732,19 @@ export function migrateLegacyComposition(output = {}, dossier = {}, photos = [])
 }
 export const ensureComposition = (output, dossier = {}, photos = []) => migrateLegacyComposition(output, dossier, photos);
 
+export function storyPublicationText(comp) {
+  const cover = comp.cartes[0];
+  return {
+    title: cover?.gabarit === 'couverture' ? cardText(comp, cover, 'titre') : '',
+    summary: comp.textes.find(block => block.role === 'corps' && block.texte.trim())?.texte || '',
+  };
+}
+
 export function compositionToLegacy(comp) {
   const composition = copy(comp);
+  const storyText = comp.type === 'recit' ? storyPublicationText(comp) : null;
   const titleBlock = comp.textes.find((b) => b.role === 'titre');
-  const title = titleBlock?.texte || comp.pratique.find((f) => f.cle === 'titre_affiche')?.valeur || '';
+  const title = storyText?.title ?? (titleBlock?.texte || comp.pratique.find((f) => f.cle === 'titre_affiche')?.valeur || '');
   const event = comp.type === 'evenement' ? Object.fromEntries(Object.values(EVENT_KEYS).map((key) => [key, key === 'speakers' ? [] : ''])) : null;
   if (event) {
     for (const fact of comp.pratique) event[EVENT_KEYS[fact.cle]] = fact.cle === 'intervenants' ? fact.valeur.split('\n') : fact.valeur;
@@ -751,8 +760,7 @@ export function compositionToLegacy(comp) {
     canonicalMotif: card.motif, alt: card.medias.map((p) => p.alt).join(' / '), direction: card.medias.map((p) => p.lien).join(' '),
   }));
   slides.forEach((slide) => { slide.renderedBody = [slide.body, ...slide.practical.map((f) => f.valeur)].filter(Boolean).join('\n'); });
-  const body = comp.textes.filter((b) => b.role === 'corps');
-  const summary = body[0]?.texte || (comp.type === 'evenement' ? comp.pratique.filter((f) => f.cle !== 'titre_affiche').map((f) => f.valeur).join(' · ') || title : '');
+  const summary = storyText?.summary ?? (comp.textes.find((b) => b.role === 'corps')?.texte || comp.pratique.filter((f) => f.cle !== 'titre_affiche').map((f) => f.valeur).join(' · ') || title);
   const textCaption = comp.textes.map((b) => b.texte + b.separateur).join('');
   const caption = textCaption || (comp.type === 'evenement' ? comp.pratique.map((f) => f.valeur).join('\n') : '');
   return { title, summary, cards: slides.map((s) => [s.title, s.renderedBody].filter(Boolean).join(' — ')).join('\n'), caption, contentType: comp.type, slides, event, checks: comp.alertes.map((a) => a.message), composition };
