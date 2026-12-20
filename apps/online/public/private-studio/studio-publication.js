@@ -98,6 +98,41 @@ const session = createStudioSession();
 let resetSnapshot = null;
 let publishing = false;
 const workspaceMedia = new Map();
+let registrationExportDraft;
+
+function registrationCsvUrl(postId) {
+  return '/api/mailing/registrations.csv?postId='+encodeURIComponent(postId);
+}
+
+async function renderEventRegistrationExport() {
+  const csv = $('event-dossier-registrations-csv');
+  if (!csv) return;
+  const status = $('event-dossier-registrations-status');
+  const draft = studioAccess.role === 'owner' && contentType(state.dossier) === 'evenement' &&
+    state.draft?.wordpressStatus === 'publish' && state.draft.wordpressPostId ? state.draft : null;
+  if (registrationExportDraft === draft) return;
+  registrationExportDraft = draft;
+  csv.hidden = true;
+  csv.removeAttribute('href');
+  status.hidden = true;
+  if (!draft) return;
+
+  const postId = draft.wordpressPostId;
+  try {
+    const {posts} = await mailingJson('/api/mailing/content?includePastEvents=1', {
+      cache: 'no-store', signal: AbortSignal.timeout(15000),
+    });
+    if (registrationExportDraft !== draft) return;
+    const post = posts.find(post => post.id === postId && post.type === 'evenement');
+    if (!['studio', 'wordpress'].includes(post?.registrationSource)) return;
+    csv.href = registrationCsvUrl(postId);
+    csv.hidden = false;
+  } catch {
+    if (registrationExportDraft !== draft) return;
+    status.textContent = 'Téléchargement des inscrits indisponible. Rechargez la page pour réessayer.';
+    status.hidden = false;
+  }
+}
 
 async function refreshWordPressConnection(){
   const status=$('wordpress-connection-status');
@@ -1087,6 +1122,7 @@ function render() {
     renderPublicationControls();
   }
   renderPublicationImageMetadata(currentProposal());
+  void renderEventRegistrationExport();
   if (state.draft) {
     const draft = state.draft;
     const live = draft.wordpressStatus === 'publish';
@@ -1867,7 +1903,7 @@ function loadMailingEditor(preferredAudience) {
   $('mailing-external-complete').checked=Boolean(external?.complete);
   const csv=$('mailing-registrations-csv');
   csv.hidden=studioAccess.role!=='owner'||!['studio','wordpress'].includes(post?.registrationSource);
-  if(!csv.hidden)csv.href='/api/mailing/registrations.csv?postId='+post.id;
+  if(!csv.hidden)csv.href=registrationCsvUrl(post.id);
   const draft=mailingDrafts.get(mailingDraftKey());
   for(const [key,id] of Object.entries(mailingFields)){
     $(id).disabled=!post;
@@ -2000,8 +2036,8 @@ async function refreshEventRegistrations(){
       if(native&&canExport){
         const csv=document.createElement('a');
         csv.className='button secondary';
-        csv.textContent='Exporter CSV';
-        csv.href='/api/mailing/registrations.csv?postId='+encodeURIComponent(entry.id);
+        csv.textContent='Télécharger les inscrits (CSV)';
+        csv.href=registrationCsvUrl(entry.id);
         csv.setAttribute('aria-label','Exporter les inscrits de '+entry.title+' au format CSV');
         actions.append(csv);
       }
