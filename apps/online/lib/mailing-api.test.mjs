@@ -292,6 +292,9 @@ test('an editor schedules 400 approved contacts across two days, with shared his
   assert.deepEqual(personalHistory.jobs,[]);
   const retry=await (await call('send',{method:'POST',body,db,actor:owner,access:ownerAccess})).json();
   assert.deepEqual(retry,result);
+  const second=await (await call('send',{method:'POST',body:{...body,requestId:crypto.randomUUID()},db,env,fetchImpl})).json();
+  assert.deepEqual(second.job.batches.map(batch=>batch.count),[100,250,50]);
+  assert.equal(second.job.batches[0].scheduledAt,result.job.batches[1].scheduledAt);
 });
 
 test('a follow-up excludes event registrants from the newsletter while confirmations and thanks target only registrants', async () => {
@@ -660,3 +663,97 @@ function catalogFixture(posts) {
     .map(item => ({...item,wordpressId:item.id}));
   return Response.json({version:1,items,nextBeforeId:null});
 }
+
+test('the active paid quota permits more than 400 recipients and preserves queued lists', async () => {
+  const {db}=database();
+  const contacts=Array.from({length:600},(_, index)=>({
+    id:index+1,email:`contact${index}@example.test`,
+    attributes:{HL_SIGNUP_SOURCE:'heritage-libanais.fr/la-lettre',HL_CONSENT_VERSION:'v1'},
+  }));
+  const readProvider=provider({contacts,override:path=>path==='/v3/account'?Response.json({...account,plan:[
+    {type:'subscription',creditsType:'sendLimit',credits:1000,endDate:'1'},
+    {type:'subscription',creditsType:'sendLimit',credits:620},
+    {type:'sms',creditsType:'sendLimit',credits:5000},
+  ]}):null});
+  let status='queued', list, campaign, deletes=0;
+  let attemptCount=0;
+  const fetchImpl=async (url,options)=>{
+    const target=new URL(url);
+    if(target.hostname==='heritage-libanais.fr')return catalogFixture(published);
+    const path=target.pathname;
+    if(path==='/v3/contacts/lists/3/contacts'){
+      const offset=Number(target.searchParams.get('offset'));
+      return Response.json({contacts:contacts.slice(offset,offset+500),count:contacts.length});
+    }
+    if(path==='/v3/contacts/lists'&&options.method==='POST'){
+      list={id:91,...JSON.parse(options.body),members:[]};
+      return Response.json({id:list.id});
+    }
+    if(path==='/v3/contacts/lists/91/contacts/add'){
+      list.members.push(...JSON.parse(options.body).ids);
+      return Response.json({contacts:{failure:[]}});
+    }
+    if(path==='/v3/emailCampaigns'&&options.method==='POST'){
+      const input=JSON.parse(options.body);
+      attemptCount++;
+      campaign={id:83,name:input.name,recipients:{lists:input.recipients.listIds}};
+      return Response.json({id:83});
+    }
+    if(path==='/v3/emailCampaigns/83')return Response.json({...campaign,status});
+    if(path==='/v3/contacts/lists/91'){
+      if(options.method==='GET')return Response.json(list);
+      assert.equal(options.method,'DELETE');
+      deletes++;
+      return new Response(null,{status:204});
+    }
+    return readProvider(url,options);
+  };
+  const draft={postId:12,intro:'Un nouveau récit à découvrir.'};
+  const env={BREVO_API_KEY:'shared-service-key'};
+  const context={db,env,fetchImpl};
+  const active=await(await call('status',context)).json();
+  assert.equal(active.plan,'subscription');
+  assert.equal(active.maxAudience,620);
+  assert.equal(active.reserve,0);
+
+  const preview=await(await call('preview',{...context,method:'POST',body:draft})).json();
+  assert.equal(preview.audience.count,600);
+  assert.equal(preview.audience.problem,null);
+  const input={...draft,confirmed:true,contentHash:preview.contentHash,requestId:crypto.randomUUID()};
+  const sent=await(await call('send',{...context,method:'POST',body:input})).json();
+  assert.equal(sent.job.status,'scheduled');
+  assert.equal(attemptCount,1);
+  assert.equal(list.members.length,600);
+  const cleanup=()=>call('cleanup',{...context,method:'POST',body:{jobId:sent.job.id}});
+  assert.deepEqual((await(await cleanup()).json()).cleanup,{deleted:0,pending:1,retained:0});
+  assert.equal(deletes,0);
+  status='sent';
+  assert.deepEqual((await(await cleanup()).json()).cleanup,{deleted:1,pending:0,retained:0});
+  assert.equal(deletes,1);
+  assert.deepEqual((await(await cleanup()).json()).cleanup,{deleted:1,pending:0,retained:0});
+  assert.equal(deletes,1);
+});
+
+test('Free immediate sending preserves the fifty-credit reserve', async () => {
+  const {db}=database();
+  const postId=33;
+  const eventDate=new Date(Date.now()+7*86400000).toISOString();
+  const event={
+    id:postId,link:'https://heritage-libanais.fr/recette/',title:{rendered:'Rencontre'},
+    content:{rendered:`<article class="event-hero studio-native-registration"><time datetime="${eventDate}">Date</time></article>`},
+  };
+  const contacts=Array.from({length:3},(_,index)=>({
+    id:index+1,email:`free${index}@example.test`,
+    attributes:{HL_SIGNUP_SOURCE:'heritage-libanais.fr/la-lettre',HL_CONSENT_VERSION:'v1'},
+  }));
+  const readProvider=provider({contacts,override:path=>path==='/v3/account'
+    ? Response.json({...account,plan:[{...account.plan[0],credits:52}]}) : null});
+  const fetchImpl=(url,options)=>new URL(url).hostname==='heritage-libanais.fr' ? catalogFixture([event]) : readProvider(url,options);
+  const draft={postId,purpose:'follow_up'};
+  const context={db,env:{BREVO_API_KEY:'shared-service-key'},fetchImpl,method:'POST'};
+  const preview=await (await call('preview',{...context,body:draft})).json();
+  assert.equal(preview.audience.count,3);
+  assert.match(preview.audience.problem,/réserve de 50/);
+  const body={...draft,confirmed:true,contentHash:preview.contentHash,requestId:crypto.randomUUID()};
+  await assert.rejects(call('send',{...context,body}),{status:409,message:/réserve de 50/});
+});

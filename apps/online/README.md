@@ -147,3 +147,18 @@ curseur. Activer la route côté WordPress avant la mise à jour du Studio pour
 inclure les pages d’événements historiques. Le flux public paginé d’articles
 reste disponible lorsqu’une installation WordPress ne fournit pas encore
 la route dédiée.
+
+### Quotas et listes Brevo
+
+Le Studio utilise un forfait e-mail actif renvoyé par Brevo. Le forfait Free
+conserve 50 crédits pour les autres envois et programme au plus 250
+destinataires par jour dans le calendrier de l’espace, avec 400 destinataires
+au plus par demande. Les forfaits payants peuvent dépasser 400 destinataires
+dans la limite des crédits disponibles et de la capacité de vérification des
+listes. Les quotas externes au Studio sont confirmés par Brevo au moment de
+la transmission.
+
+Depuis le calendrier, vérifier une campagne et nettoyer sa liste temporaire
+après que Brevo a confirmé l’état `sent`. Les listes permanentes, les campagnes
+en attente et les anciens lots dont la liste ne peut pas être vérifiée sont
+conservés. L’action peut être reprise après une erreur du fournisseur.

@@ -1548,6 +1548,7 @@ $('archive').addEventListener('click', () => act(() => archive(state), 'Dossier 
 let mailingPosts=[];
 let mailingPreview=null;
 let mailingCanSend=false;
+let mailingDayCap=null;
 let mailingSending=false;
 let mailingCheckedRequest=0;
 let mailingCatalogueRequest=0;
@@ -1886,6 +1887,12 @@ function selectMailingAudience(preferred) {
   select.value=choices.includes(preferred)?preferred:defaultAudience;
   select.disabled=Boolean(selectedFlowStep)||!post||!purpose||choices.length===1;
 }
+function updateMailingQuotaNote(immediate) {
+  $('mailing-quota-note').textContent=immediate
+    ? 'L’envoi immédiat dépend du quota Brevo restant.'
+    : `Les envois sont programmés à 10 h, à partir du lendemain${mailingDayCap ? `, à raison de ${mailingDayCap} e-mails au maximum par jour` : ''}.`;
+}
+
 function updateMailingAudience() {
   const post=mailingPost();
   const selected=mailingAudience();
@@ -1896,9 +1903,7 @@ function updateMailingAudience() {
     !['wordpress','studio','external'].includes(post?.registrationSource)||(external&&selected==='newsletter');
   $('mailing-sync-status').textContent='La liste Brevo est réservée aux inscriptions à cet événement.';
   $('mailing-sync-list').textContent='Synchroniser les inscrits dans Brevo';
-  $('mailing-quota-note').textContent=immediate
-    ? 'Envoi immédiat à 250 destinataires maximum, selon le quota Brevo disponible.'
-    : 'Le Studio programme jusqu’à 250 e-mails par jour, à 10 h, à partir du lendemain.';
+  updateMailingQuotaNote(immediate);
   $('mailing-send-title').textContent=immediate?'3. Envoyer maintenant':'3. Programmer l’envoi';
   $('mailing-confirm-label').textContent=immediate
     ? 'J’ai relu le contenu, le lien et les destinataires. Je veux envoyer ce mail maintenant.'
@@ -2187,6 +2192,8 @@ async function refreshMailingConnection(){
     $('mailing-setup').hidden = !studioAccess.canManageConnections || result.connectionManaged;
     $('mailing-setup').open = keyNeedsSetup;
     mailingCanSend = studioAccess.canScheduleMailing && result.readyToSend === true;
+    mailingDayCap=Number.isSafeInteger(result.dayCap)?result.dayCap:null;
+    updateMailingQuotaNote(Boolean(selectedFlowStep)||mailingAudience()==='newsletter_unregistered');
     const messages = {
       credentials_missing: 'L’administrateur doit configurer la connexion à Brevo.',
       credentials_rejected: 'L’administrateur doit vérifier la connexion à Brevo.',
@@ -2195,7 +2202,7 @@ async function refreshMailingConnection(){
       sender_not_ready: 'Brevo est connecté. L’adresse d’envoi reste à configurer.',
       provider_unavailable: 'Brevo est momentanément indisponible.',
       plan_mismatch: 'L’administrateur doit vérifier le forfait Brevo.',
-      quota_exhausted: 'Le quota quotidien Brevo est atteint. Réessayez après son renouvellement.'
+      quota_exhausted: 'Le quota Brevo est atteint. Réessayez après son renouvellement.'
     };
     status.textContent = (messages[result.reason] || (result.connected ? 'Brevo est connecté.' : 'La connexion à Brevo reste à configurer.')) + checkedTime(result.lastCheckedAt);
     $('mailing-send-status').textContent = studioAccess.canScheduleMailing ? '' : 'Votre compte peut préparer le mail. La programmation est réservée à l’administrateur.';
@@ -2269,7 +2276,7 @@ function renderMailAgenda({calendar,scheduled}){
   }
   for(const job of scheduled){
     const at=new Date(job.at);
-    entries.push({date:day.format(at),title:job.title,at:at.getTime(),
+    entries.push({date:day.format(at),title:job.title,at:at.getTime(),cleanupJobId:job.cleanupJobId,
       detail:[time.format(at),job.step?flowLabel(job.step):mailModels[job.purpose],
         job.status==='submitted'?'Transmis à Brevo':'Programmé dans Brevo'].join(' · ')});
   }
@@ -2338,6 +2345,9 @@ function renderMailAgenda({calendar,scheduled}){
         actions.append(move,remove);
       }
       row.append(actions);
+    }
+    if(entry.cleanupJobId && studioAccess.canScheduleMailing){
+      row.append(mailingCleanupButton(entry.cleanupJobId,$('mail-calendar-status'),mailingRefresh));
     }
     container.append(row);
   }
@@ -2409,6 +2419,29 @@ function mailingShowJob(job){
   const content=document.createElement('p');content.textContent=job.title||'';box.append(content);
   for(const part of job.batches||[]){const line=document.createElement('p');const date=part.scheduledAt?new Date(part.scheduledAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',dateStyle:'full',timeStyle:'short'}):'';line.textContent=[`${part.count} destinataire(s)`,date,part.campaignId?'campagne Brevo '+part.campaignId:''].filter(Boolean).join(' · ');box.append(line);}
   if(job.error){const error=document.createElement('p');error.textContent=job.error;box.append(error);}
+  if(studioAccess.canScheduleMailing && ['scheduled','submitted','needs_review'].includes(job.status) &&
+    job.batches?.some(part=>part.listName && part.campaignName && part.campaignId && !part.listCleanup)){
+    box.append(mailingCleanupButton(job.id,$('mailing-send-status'),mailingShowJob));
+  }
+}
+function mailingCleanupButton(jobId,status,onCleanup){
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='button secondary';
+  button.textContent='Vérifier et nettoyer les listes temporaires';
+  button.addEventListener('click',async()=>{
+    button.disabled=true;
+    try{
+      const {job,cleanup}=await mailingJson('/api/mailing/cleanup',{
+        method:'POST',body:JSON.stringify({jobId}),signal:AbortSignal.timeout(60000),
+      });
+      await onCleanup(job);
+      status.textContent=cleanup.pending
+        ? `${cleanup.deleted} liste(s) supprimée(s). ${cleanup.pending} à vérifier après l’envoi.`
+        : `${cleanup.deleted} liste(s) supprimée(s), ${cleanup.retained} conservée(s).`;
+    }catch(error){status.textContent=error.message;button.disabled=false;}
+  });
+  return button;
 }
 $('tab-editor').addEventListener('click',()=>openEditorialWorkspace('recit'));
 $('tab-event').addEventListener('click',()=>openEditorialWorkspace('evenement'));
