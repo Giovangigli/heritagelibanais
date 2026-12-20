@@ -139,3 +139,11 @@ The portable build runs Vinext directly without a host `timeout` command. The ma
 
 - [vinext Documentation](https://github.com/cloudflare/vinext)
 - [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+
+### Catalogue des publications
+
+Le Studio utilise le catalogue WordPress `heritage-libanais/v1/catalogue` par
+curseur. Activer la route côté WordPress avant la mise à jour du Studio pour
+inclure les pages d’événements historiques. Le flux public paginé d’articles
+reste disponible lorsqu’une installation WordPress ne fournit pas encore
+la route dédiée.

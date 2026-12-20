@@ -68,7 +68,7 @@ test('Mailing reads the fresh WordPress catalog and retains native registration 
   let freshPosts = [];
   const fetchCatalog = async (_url, options) => {
     assert.equal(options.cache, 'no-store');
-    return Response.json(freshPosts);
+    return catalogFixture(freshPosts);
   };
   assert.deepEqual(await fetchPublishedContent(fetchCatalog), []);
   freshPosts = [post];
@@ -77,4 +77,54 @@ test('Mailing reads the fresh WordPress catalog and retains native registration 
   assert.equal(event.venue, 'Lieu fictif');
   assert.equal(event.registrationSource, 'wordpress');
   assert.equal(event.registrationUrl, post.link + '#inscription');
+});
+
+
+function catalogFixture(posts) {
+  const items = parsePublishedPosts(posts, Date.now(), {includePastEvents:true})
+    .map(item => ({...item,wordpressId:item.id}));
+  return Response.json({version:1,items,nextBeforeId:null});
+}
+
+test('the public catalog follows cursors beyond one hundred records and preserves historical audience IDs', async () => {
+  const entry = id => ({
+    id,wordpressId:id,type:'recit',title:'Récit ' + id,url:'https://heritage-libanais.fr/recit-' + id + '/',
+    publishedAt:'2026-11-04T12:00:00+01:00',
+  });
+  const historical = {
+    id:-20261128,wordpressId:129,type:'evenement',title:'Rencontre historique',url:'https://heritage-libanais.fr/rencontre/',
+    publishedAt:'2026-10-04T12:00:00+02:00',eventDate:'2026-11-28T16:00:00+01:00',
+    registrationSource:'external',registrationUrl:'https://www.helloasso.com/rencontre',
+  };
+  const cursors = [];
+  const posts = await fetchPublishedContent(async input => {
+    const before = new URL(input).searchParams.get('before');
+    cursors.push(before);
+    if (before === null) {
+      return Response.json({version:1,items:Array.from({length:100},(_, index)=>entry(index+201)),nextBeforeId:201});
+    }
+    if (before === '201') return Response.json({version:1,items:[],nextBeforeId:150});
+    return Response.json({version:1,items:[entry(140),historical],nextBeforeId:null});
+  }, {includePastEvents:true});
+  assert.deepEqual(cursors,[null,'201','150']);
+  assert.equal(posts.length,102);
+  assert.equal(posts.find(item=>item.id===historical.id)?.registrationUrl,historical.registrationUrl);
+  await assert.rejects(() => fetchPublishedContent(async () =>
+    Response.json({version:1,items:[],nextBeforeId:1})), /pagination/);
+});
+
+test('older WordPress installs fall back to the public posts feed, including its second page', async () => {
+  const calls = [];
+  const posts = await fetchPublishedContent(async input => {
+    const path = new URL(input);
+    calls.push(path.search);
+    if (path.pathname.endsWith('/catalogue')) return Response.json({code:'rest_no_route'}, {status:404});
+    const page = path.searchParams.get('page');
+    return Response.json([{
+      id:Number(page), link:'https://heritage-libanais.fr/recit-' + page + '/',
+      title:{rendered:'Récit ' + page},content:{rendered:'<section class="editorial-carousel"></section>'},
+    }],{headers:{'X-WP-TotalPages':'2'}});
+  });
+  assert.equal(calls.length,3);
+  assert.deepEqual(posts.map(post=>post.id),[1,2]);
 });

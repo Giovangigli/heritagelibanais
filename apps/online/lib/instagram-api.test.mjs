@@ -1,3 +1,4 @@
+import {parsePublishedPosts} from './mailing-content.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -81,7 +82,7 @@ test('carousel uploads verified JPEGs, publishes children then parent once, and 
   const calls=[];let uploaded=0,created=0;
   const fetchImpl=async(url,options={})=>{
     const parsed=new URL(String(url));calls.push(`${options.method||'GET'} ${parsed.pathname}`);
-    if(parsed.hostname==='heritage-libanais.fr')return Response.json(published);
+    if(parsed.hostname==='heritage-libanais.fr')return catalogFixture(published);
     if(parsed.pathname.endsWith('/me'))return Response.json({id:'12345',username:'heritagelibanais',account_type:'BUSINESS'});
     if(parsed.hostname==='heritage-libanais.fr'&&parsed.pathname.endsWith('/media'))return Response.json({id:++uploaded,source_url:`https://heritage-libanais.fr/wp-content/uploads/card-${uploaded}.jpg`});
     if(parsed.hostname==='graph.instagram.com'){
@@ -117,3 +118,10 @@ test('carousel uploads verified JPEGs, publishes children then parent once, and 
   await assert.rejects(()=>handleInstagramRequest('/api/instagram/publish',request('/api/instagram/publish','POST',{...body,requestId:crypto.randomUUID()}),ctx.env,{...ctx,fetchImpl:wrappedFetch}),/existe déjà/);
   assert.equal(calls.filter(call=>call==='POST /v27.0/12345/media_publish').length,1);
 });
+
+
+function catalogFixture(posts) {
+  const items = parsePublishedPosts(posts, Date.now(), {includePastEvents:true})
+    .map(item => ({...item,wordpressId:item.id}));
+  return Response.json({version:1,items,nextBeforeId:null});
+}

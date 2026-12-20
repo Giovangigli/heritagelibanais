@@ -1,3 +1,4 @@
+import {parsePublishedPosts} from './mailing-content.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -211,7 +212,7 @@ test('a verified Brevo key is saved once even while the newsletter list needs se
 test('publication and preview survive missing Brevo credentials',async()=>{
   const fetchImpl=async url=>{
     assert.equal(new URL(url).hostname,'heritage-libanais.fr');
-    return Response.json(published);
+    return catalogFixture(published);
   };
   const catalogue=await (await call('content',{fetchImpl})).json();
   assert.equal(catalogue.posts.find(post => post.id === 12)?.id,12);
@@ -230,7 +231,7 @@ test('publication and preview survive missing Brevo credentials',async()=>{
 
 test('an event reminder has distinct preview content and a story cannot be reminded',async()=>{
   const eventDate=new Date(Date.now()+7*86400000).toISOString();
-  const fetchImpl=async()=>Response.json([...published,{id:13,link:'https://heritage-libanais.fr/evenement/',title:{rendered:'Rencontre'},content:{rendered:`<article class="event-hero studio-native-registration"><time datetime="${eventDate}">Bientôt</time></article>`}}]);
+  const fetchImpl=async()=>catalogFixture([...published,{id:13,link:'https://heritage-libanais.fr/evenement/',title:{rendered:'Rencontre'},content:{rendered:`<article class="event-hero studio-native-registration"><time datetime="${eventDate}">Bientôt</time></article>`}}]);
   const input={postId:13,intro:'Nous vous attendons pour cette rencontre.',purpose:'reminder'};
   const {db,sql}=database();
   sql.prepare('INSERT INTO studio_event_registrations (id, workspace_id, event_post_id, email, name, created_at) VALUES (?,?,?,?,?,?)').run('a','owner',13,'a@example.org','A',eventDate);
@@ -252,7 +253,7 @@ test('an editor schedules 400 approved contacts across two days, with shared his
   const lists=new Map();
   const campaigns=new Map();
   const fetchImpl=async (url,options)=>{
-    if(new URL(url).hostname==='heritage-libanais.fr')return Response.json(published);
+    if(new URL(url).hostname==='heritage-libanais.fr')return catalogFixture(published);
     const path=new URL(url).pathname;
     if(options.method==='GET'){
       if(path.startsWith('/v3/emailCampaigns/'))return Response.json({status:'queued'});
@@ -305,7 +306,7 @@ test('a follow-up excludes event registrants from the newsletter while confirmat
     id:index+1,email,attributes:{HL_SIGNUP_SOURCE:'heritage-libanais.fr/la-lettre',HL_CONSENT_VERSION:'v1'},
   }));
   const brevo=eventProvider(contacts);
-  const fetchImpl=(url,options)=>new URL(url).hostname==='heritage-libanais.fr'?Response.json([event]):brevo.fetchImpl(url,options);
+  const fetchImpl=(url,options)=>new URL(url).hostname==='heritage-libanais.fr'?catalogFixture([event]):brevo.fetchImpl(url,options);
   const env={BREVO_API_KEY:'shared-service-key'};
   for(const [purpose,kind,count,subject] of [
     ['follow_up','newsletter_unregistered',1,/Relance/],
@@ -352,7 +353,7 @@ test('WordPress events synchronize all registrants into separate Brevo lists and
   }});
   const options={
     db,env:{BREVO_API_KEY:'shared-service-key'},method:'POST',
-    fetchImpl:(url,options)=>new URL(url).hostname==='heritage-libanais.fr'?Response.json(events):brevo.fetchImpl(url,options),
+    fetchImpl:(url,options)=>new URL(url).hostname==='heritage-libanais.fr'?catalogFixture(events):brevo.fetchImpl(url,options),
     listWordPressRegistrations:async(id,after)=>{
       assert.equal(after,'');
       return registrations.get(id).map(email=>({email}));
@@ -414,7 +415,7 @@ test('WordPress events synchronize all registrants into separate Brevo lists and
 test('an externally managed event requires the complete list, and past events can be thanked',async()=>{
   const eventDate=new Date(Date.now()-7*86400000).toISOString();
   const event={id:15,link:'https://heritage-libanais.fr/rencontre/',title:{rendered:'Rencontre'},content:{rendered:`<article class="event-hero"><time datetime="${eventDate}">Date</time></article>`}};
-  const fetchImpl=async()=>Response.json([event]);
+  const fetchImpl=async()=>catalogFixture([event]);
   const catalogue=await (await call('content?includePastEvents=1',{fetchImpl})).json();
   assert.equal(catalogue.posts.find(post=>post.id===15)?.past,true);
   const draft={postId:15,purpose:'thanks'};
@@ -432,7 +433,7 @@ test('an externally managed event requires the complete list, and past events ca
 test('WordPress event registrants drive the recipient count, and their CSV stays owner-only',async()=>{
   const date=new Date(Date.now()+7*86400000).toISOString();
   const event={id:16,link:'https://heritage-libanais.fr/rencontre/',title:{rendered:'Une rencontre'},content:{rendered:`<article class="studio-event-page studio-wordpress-registration"><header class="event-hero"><time datetime="${date}">Bientôt</time></header></article>`}};
-  const fetchImpl=async()=>Response.json([event]);
+  const fetchImpl=async()=>catalogFixture([event]);
   const listWordPressRegistrations=async(id,after)=>{
     assert.equal(id,16);
     assert.equal(after,'');
@@ -476,7 +477,7 @@ test('the flow checks the day, fresh audience and one Brevo submission per stage
   let registrants=[{email:'registered@example.com'}],changeDuringDraft=false;
   const brevo=eventProvider(contacts,{onDraft(){if(changeDuringDraft)registrants=contacts;}});
   const options={db,env:{BREVO_API_KEY:'shared-service-key'},listWordPressRegistrations:async()=>registrants,
-    fetchImpl:async(url,params)=>new URL(url).pathname==='/wp-json/wp/v2/posts'?Response.json([event()]):brevo.fetchImpl(url,params)};
+    fetchImpl:async(url,params)=>new URL(url).pathname==='/wp-json/heritage-libanais/v1/catalogue'?catalogFixture([event()]):brevo.fetchImpl(url,params)};
   const json=async(route,method,body)=>(await call(route,{...options,method,body})).json();
   const prepare=body=>json('preview','POST',{postId:28,...body});
   const send=(input,preview)=>json('send','POST',{postId:28,...input,requestId:crypto.randomUUID(),contentHash:preview.contentHash,confirmed:true});
@@ -536,7 +537,7 @@ test('the Brevo registration export uses the WordPress parameters and requires o
 
 test('the calendar shares dates and cancellations within the workspace without exposing job data',async()=>{
   const {db,sql}=database();
-  const fetchImpl=async()=>Response.json(published);
+  const fetchImpl=async()=>catalogFixture(published);
   sql.prepare('INSERT INTO studio_mailing_flow_cancellations VALUES (?,?,?,?,?)').run('owner',12,'story','2026-01-01','owner');
   const at='2026-01-02T09:00:00Z';
   for(const user of ['owner','editor']){
@@ -563,7 +564,7 @@ test('event registrations overview counts only each workspace event and marks ex
     id,link:`https://heritage-libanais.fr/evenement-${id}/`,title:{rendered:`Rencontre ${id}`},
     content:{rendered:`<article class="event-hero ${marker}"><time datetime="${date}">Rendez-vous</time></article>`},
   });
-  const fetchImpl=async()=>Response.json([
+  const fetchImpl=async()=>catalogFixture([
     event(31,'studio-native-registration'),
     event(32,'studio-native-registration',past),
     event(33,'studio-event-external-registration'),
@@ -601,7 +602,7 @@ test('registration counts page through WordPress records, including exactly 500 
     id,link:`https://heritage-libanais.fr/rencontre-${id}/`,title:{rendered:`Rencontre ${id}`},
     content:{rendered:`<article class="event-hero studio-wordpress-registration"><time datetime="${date}"></time></article>`},
   });
-  const fetchImpl=async()=>Response.json([wp(41),wp(42)]);
+  const fetchImpl=async()=>catalogFixture([wp(41),wp(42)]);
   const pages=Array.from({length:501},(_,i)=>({
     name:`Invité ${i+1}`,email:`guest-${String(i).padStart(3,'0')}@example.test`,created_at:date,
   }));
@@ -626,7 +627,7 @@ test('a failed WordPress registration read never appears as zero',async()=>{
   const event={id:61,link:'https://heritage-libanais.fr/rencontre-61/',title:{rendered:'Rencontre 61'},
     content:{rendered:`<article class="event-hero studio-wordpress-registration"><time datetime="${date}"></time></article>`}};
   const result=await (await call('registrations/overview',{
-    fetchImpl:async()=>Response.json([event]),
+    fetchImpl:async()=>catalogFixture([event]),
     listWordPressRegistrations:async()=>{throw new Error('WordPress absent');},
   })).json();
   const eventResult=result.events.find(item=>item.id===61);
@@ -638,7 +639,7 @@ test('a calendar date change delays the shared proposal without submitting it to
   const {db}=database();
   const fetchImpl=async url=>{
     assert.match(String(url),/wordpress|heritage-libanais\.fr/);
-    return Response.json(published);
+    return catalogFixture(published);
   };
   const date=new Date(Date.now()+4*86400000).toISOString().slice(0,10);
   const input={postId:12,flowStep:'story',date};
@@ -652,3 +653,10 @@ test('a calendar date change delays the shared proposal without submitting it to
   const personal=await (await call('content?calendar=1',{db,fetchImpl,access:personalAccess})).json();
   assert.equal(personal.calendar[0].steps[0].status,'ready');
 });
+
+
+function catalogFixture(posts) {
+  const items = parsePublishedPosts(posts, Date.now(), {includePastEvents:true})
+    .map(item => ({...item,wordpressId:item.id}));
+  return Response.json({version:1,items,nextBeforeId:null});
+}
