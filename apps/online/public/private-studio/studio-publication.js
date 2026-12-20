@@ -1018,11 +1018,13 @@ function fitStoryPreview() {
   if (!track || !stage.clientWidth) return;
   const bounds = track.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return;
+  const sourceNotes = track.parentElement.querySelector('.carousel-source-notes');
+  const height = sourceNotes ? sourceNotes.getBoundingClientRect().bottom - bounds.top : bounds.height;
   const scale = Math.min(1, stage.clientWidth / bounds.width);
   const left = (stage.clientWidth - bounds.width * scale) / 2 - bounds.left * scale;
-  frame.style.height = Math.ceil(bounds.height) + 'px';
+  frame.style.height = Math.ceil(height) + 'px';
   frame.style.transform = `translateX(${left}px) scale(${scale})`;
-  stage.style.height = bounds.height * scale + 'px';
+  stage.style.height = height * scale + 'px';
 
   const cards = track.children;
   if (cards[slideIndex]) track.scrollLeft = cards[slideIndex].offsetLeft - cards[0].offsetLeft;

@@ -243,3 +243,25 @@ test('missing reservation support stops application-password creation while OAut
   assert.equal((await publishWordPressPost('token',story,slug,fetchImpl,[],null,options)).id, 36);
   assert.equal(writes, 1);
 });
+
+test('the preview and WordPress use the same escaped editorial sources and image credits', () => {
+  const sources = 'Archives & fonds familial\n\nDocument <à consulter>';
+  const proposal = {...story,basis:{...story.basis,sources}};
+  const images = [
+    {id:81,mediaId:'one',url:'https://example.test/a.jpg',credit:'Photographie & provenance'},
+    {id:82,mediaId:'two',url:'https://example.test/b.jpg'},
+  ];
+  const render = (dossier,html) => {
+    const preview = renderStoryPreview(dossier,images);
+    const published = wordpressPostFromProposal(dossier,slug,images).content;
+    assert.equal(preview.match(/<section class="carousel-source-notes">.*?<\/section>/s)?.[0],
+      published.match(/<section class="carousel-source-notes">.*?<\/section>/s)?.[0]);
+    assert.match(preview,html);
+    assert.match(published,html);
+    return preview;
+  };
+  const expected = /<h2>Sources<\/h2>.*Archives &amp; fonds familial.*Document &lt;à consulter&gt;/s;
+  const preview = render(proposal,expected);
+  assert.deepEqual(preview.match(/<figcaption>.*?<\/figcaption>/g), ['<figcaption>Photographie &amp; provenance</figcaption>']);
+  assert.doesNotMatch(renderStoryPreview({...proposal,basis:{...proposal.basis,sources:'  '}},images), /carousel-source-notes/);
+});
