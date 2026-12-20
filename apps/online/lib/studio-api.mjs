@@ -291,6 +291,30 @@ export async function handleStudioRequest(request,env,user,{fetchImpl=fetch}={})
       }
       return json({post,state:null,revision:null});
     }
+    if(path==='/api/statistics/traffic'&&request.method==='GET'){
+      const token=env.WORDPRESS_STATS_ACCESS_TOKEN || await wordpressConnection(env,access);
+      if(typeof token!=='string'||!token)return json({error:'Connectez un compte WordPress.com autorisé à lire Jetpack Stats.'},503);
+      const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Paris'}).format(new Date());
+      const sunday=new Date(today+'T12:00:00Z');
+      sunday.setUTCDate(sunday.getUTCDate()-(sunday.getUTCDay()||7));
+      const date=sunday.toISOString().slice(0,10);
+      const api='https://public-api.wordpress.com/rest/v1.1/sites/258376063/stats/';
+      const options={headers:{Authorization:`Bearer ${token}`,Accept:'application/json'},signal:AbortSignal.timeout(12000)};
+      const get=async (route,num,fields='')=>{
+        const response=await fetchImpl(`${api}${route}?period=week&date=${date}&num=${num}${fields}`,options);
+        if(!response.ok)throw error('Jetpack Stats est indisponible pour cette connexion.',502);
+        return response.json();
+      };
+      const [visits,top]=await Promise.allSettled([get('visits',2,'&fields=views,visitors'),get('top-posts',1)]);
+      if(visits.status==='rejected')return json({error:'Impossible de récupérer le trafic Jetpack.'},502);
+      const {fields,data}=visits.value;
+      const viewIndex=fields?.indexOf('views')??-1,visitorIndex=fields?.indexOf('visitors')??-1;
+      const weeks=Array.isArray(data)?data.map(row=>({date:row[0],views:row[viewIndex],visitors:row[visitorIndex]})):[];
+      if(!weeks.length||weeks.some(week=>!/^\d{4}-\d{2}-\d{2}$/.test(week.date)||!Number.isInteger(week.views)||!Number.isInteger(week.visitors)))return json({error:'Les compteurs Jetpack sont indisponibles.'},502);
+      const posts=top.status==='fulfilled'?top.value?.days?.[date]?.postviews:undefined;
+      const pages=Array.isArray(posts)?posts.slice(0,5).map(post=>({title:post.title,views:post.views})):null;
+      return json({weeks,date,pages});
+    }
     if(path.startsWith('/api/mailing/')){
       const listWordPressRegistrations=async (eventId,afterEmail)=>wordpressEventRegistrations(
         await wordpressConnection(env,access),eventId,afterEmail,fetchImpl,

@@ -377,3 +377,28 @@ test('resaving the same draft from another tab does not invalidate publication',
   assert.equal(result.post.id,79);
   assert.equal(sql.prepare('SELECT revision FROM studio_sessions').get().revision,2);
 });
+
+test('weekly statistics use the latest complete Paris week and return only aggregate data',async()=>{
+  const env={WORDPRESS_STATS_ACCESS_TOKEN:token};
+  const calls=[];
+  const fetchImpl=async (url,options)=>{
+    const endpoint=new URL(url);
+    const date=endpoint.searchParams.get('date');
+    calls.push(endpoint);
+    assert.equal(options.headers.Authorization,'Bearer '+token);
+    assert.equal(new Date(date+'T12:00:00Z').getUTCDay(),0);
+    if(endpoint.pathname.endsWith('/visits')){
+      assert.equal(endpoint.searchParams.get('num'),'2');
+      return Response.json({fields:['period','views','visitors'],data:[['2026-12-14',0,0]]});
+    }
+    return Response.json({days:{[date]:{postviews:[{title:'Accueil',views:6,extra:'private'}]}}});
+  };
+  assert.equal((await handleStudioRequest(request('/api/statistics/traffic'),env,null,{fetchImpl})).status,401);
+  assert.equal(calls.length,0);
+  const response=await handleStudioRequest(request('/api/statistics/traffic'),env,user,{fetchImpl});
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('Cache-Control'),/no-store/);
+  const {weeks,pages}=await response.json();
+  assert.deepEqual(weeks,[{date:'2026-12-14',views:0,visitors:0}]);
+  assert.deepEqual(pages,[{title:'Accueil',views:6}]);
+});
