@@ -1,4 +1,5 @@
 import Image from 'next/image';
+import {redirect} from 'next/navigation';
 import {env} from 'cloudflare:workers';
 import {requireChatGPTUser} from '../chatgpt-auth';
 import {resolveStudioAccess} from '../../lib/studio-access.mjs';
@@ -8,7 +9,8 @@ export const dynamic='force-dynamic';
 export default async function Setup(){
   const user=await requireChatGPTUser('/setup');
   const access=resolveStudioAccess(env,user);
-  const hostingManaged=access?.role==='owner'&&Boolean(env.N8N_STUDIO_WEBHOOK_TOKEN);
+  if(!access)redirect('/');
+  const hostingManaged=access.role==='owner'&&Boolean(env.N8N_STUDIO_WEBHOOK_TOKEN);
   return <main className="setup-shell">
     <Image src="/dist/assets/signature-clair.svg" alt="Héritage Libanais" width={180} height={164} unoptimized/>
     <p className="eyebrow">STUDIO PRIVÉ</p>

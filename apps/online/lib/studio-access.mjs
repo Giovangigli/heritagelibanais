@@ -6,10 +6,11 @@ function includesEmail(value, email) {
   return Boolean(email) && typeof value === 'string' && value.split(',').some(entry => normalizedEmail(entry) === email);
 }
 
-export function resolveStudioAccess(env, user) {
+export function resolveStudioAccess(env, user, {localDevelopment = import.meta.env?.DEV === true} = {}) {
   if (!user?.userId) return null;
   const ownerEmail = normalizedEmail(env.STUDIO_OWNER_EMAIL);
   if (!ownerEmail) {
+    if (!localDevelopment) return null;
     return {role:'personal', workspaceUserId:user.userId, canManageConnections:true, canScheduleMailing:true};
   }
   const email = normalizedEmail(user.email);

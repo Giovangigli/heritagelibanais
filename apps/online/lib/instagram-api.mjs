@@ -23,9 +23,9 @@ async function profile(token,fetchImpl){
   return {id:result.id,username:result.username,accountType:result.account_type||null};
 }
 
-async function connection(env,db,userId,decryptToken){
-  if(env.INSTAGRAM_ACCESS_TOKEN){
-    return {token:env.INSTAGRAM_ACCESS_TOKEN,expectedUsername:env.INSTAGRAM_EXPECTED_USERNAME||'',managed:true};
+async function connection(env,db,userId,decryptToken,managedToken){
+  if(managedToken){
+    return {token:managedToken,expectedUsername:env.INSTAGRAM_EXPECTED_USERNAME||'',managed:true};
   }
   const row=await db.prepare('SELECT encrypted_token FROM studio_connections WHERE user_id = ?').bind('instagram:'+userId).first();
   return row?{...JSON.parse(await decryptToken(row.encrypted_token,env)),managed:false}:null;
@@ -64,18 +64,19 @@ async function saveJob(db,job){
 
 export async function handleInstagramRequest(path,request,env,{db,access,bodyJson,boundedBody,encryptToken,decryptToken,wordpressConnection,fetchImpl=fetch}){
   const userId=access.workspaceUserId;
+  const managedToken=access.role==='personal'?null:env.INSTAGRAM_ACCESS_TOKEN;
   if(path==='/api/instagram/status'&&request.method==='GET'){
     try{
-      const saved=await connection(env,db,userId,decryptToken);
+      const saved=await connection(env,db,userId,decryptToken,managedToken);
       if(!saved)return json({connected:false,status:'setup',reason:'missing',managed:false});
       const account=await profile(saved.token,fetchImpl);
       if(saved.expectedUsername&&account.username.toLowerCase()!==saved.expectedUsername.toLowerCase())return json({connected:false,status:'unavailable',reason:'account_mismatch',managed:saved.managed});
       return json({connected:true,status:'ready',username:account.username,accountType:account.accountType,managed:saved.managed,checkedAt:now()});
-    }catch{return json({connected:false,status:'unavailable',reason:'rejected',managed:Boolean(env.INSTAGRAM_ACCESS_TOKEN)});}
+    }catch{return json({connected:false,status:'unavailable',reason:'rejected',managed:Boolean(managedToken)});}
   }
   if(path==='/api/instagram/setup'&&request.method==='POST'){
     if(!access.canManageConnections)throw fail('La connexion Instagram est réservée à l’administration.',403);
-    if(env.INSTAGRAM_ACCESS_TOKEN)throw fail('La connexion Instagram est gérée dans l’hébergement.',409);
+    if(managedToken)throw fail('La connexion Instagram est gérée dans l’hébergement.',409);
     const {token,username}=await bodyJson(request,2048);
     if(typeof token!=='string'||token.trim().length<30||token.length>1024||/[\r\n]/.test(token)||typeof username!=='string'||!/^@?[a-zA-Z0-9._]{1,30}$/.test(username.trim()))throw fail('Saisissez le jeton Meta et le nom du compte Instagram attendus.');
     const expectedUsername=username.trim().replace(/^@/,'');
@@ -119,7 +120,7 @@ export async function handleInstagramRequest(path,request,env,{db,access,bodyJso
       if(!asset)throw fail('Une carte n’a pas été préparée pour ce récit.',409);
       assets.push(asset);
     }
-    const saved=await connection(env,db,userId,decryptToken);
+    const saved=await connection(env,db,userId,decryptToken,managedToken);
     if(!saved)throw fail('Connectez Instagram avant de publier.',409);
     const account=await profile(saved.token,fetchImpl);
     if((saved.id&&saved.id!==account.id)||(saved.expectedUsername&&saved.expectedUsername.toLowerCase()!==account.username.toLowerCase()))throw fail('Le compte Instagram connecté a changé. Vérifiez la connexion.',409);
