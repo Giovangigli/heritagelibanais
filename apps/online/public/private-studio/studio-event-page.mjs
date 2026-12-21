@@ -65,11 +65,12 @@ export function renderEventPage(proposal, image, {preview = false} = {}) {
   const practical = eventDetails({...details, registrationUrl:''}).map(([label,value]) =>
     `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('');
   const icon = eventIcon(basis);
-  const figure = icon
+  const pictogram = icon
     ? (preview
       ? `<figure class="studio-image studio-event-pictogram"><img src="${escapeHtml(eventIconPreviewUrl(icon))}" alt=""></figure>`
       : `\n\n[hl_studio_event_icon name="${icon}"]\n\n`)
-    : image?.url ? `<figure class="studio-image"><img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || title)}">${image.credit ? `<figcaption>${escapeHtml(image.credit)}</figcaption>` : ''}</figure>` : '';
+    : '';
+  const figure = image?.url ? `<figure class="studio-image"><img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || title)}">${image.credit ? `<figcaption>${escapeHtml(image.credit)}</figcaption>` : ''}</figure>` : '';
   const body = paragraph(basis.sourceText);
   const sources = paragraph(basis.sources);
   const signup = mode === 'site' ? (preview ? registrationPreview : '\n\n[hl_event_registration]\n\n') : '';
@@ -79,12 +80,13 @@ export function renderEventPage(proposal, image, {preview = false} = {}) {
   <header class="event-hero studio-event-hero">
     <div class="studio-event-heading">
       <p class="studio-event-kicker">Événement</p>
+      ${image?.url && pictogram ? '<div class="studio-event-heading-icon">' + pictogram + '</div>' : ''}
       <h1>${escapeHtml(title)}</h1>
       <time datetime="${datetime}">${escapeHtml(details.startDate)} · ${escapeHtml(details.startTime)}</time>
       <p>${escapeHtml(details.venue)}</p>
       ${button}
     </div>
-    ${figure}
+    ${figure || pictogram}
   </header>
   <div class="studio-event-content">
     ${body ? `<section class="event-story-copy" aria-label="Présentation">${body}</section>` : ''}

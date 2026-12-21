@@ -22,7 +22,7 @@
   background: var(--event-mist);
 }
 @media (min-width: 750px) {
-  .studio-event-page .studio-event-hero:has(.studio-image) { grid-template-columns: minmax(0,1.05fr) minmax(0,.95fr); }
+  .studio-event-page .studio-event-hero:has(> .studio-image) { grid-template-columns: minmax(0,1.05fr) minmax(0,.95fr); }
 }
 .studio-event-page h1, .studio-event-page h2 {
   margin: 0 0 .6em;
@@ -80,3 +80,6 @@
 .studio-event-page :focus-visible { outline: 3px solid var(--event-red); outline-offset: 2px; }
 .studio-event-page .studio-event-pictogram{display:grid;place-items:center;background:#dce8df;border-top:2px solid #b82f2b}
 .studio-event-page .studio-event-pictogram img{width:min(58%,220px);aspect-ratio:1;object-fit:contain;margin:24px 0}
+
+.studio-event-page .studio-event-heading-icon { width: 96px; margin-bottom: 16px; }
+.studio-event-page .studio-event-heading-icon .studio-event-pictogram img { width: 72px; margin: 12px 0; }

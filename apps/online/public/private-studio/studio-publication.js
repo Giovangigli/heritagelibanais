@@ -46,7 +46,11 @@ $('mailing-send').hidden = !studioAccess.canScheduleMailing;
 const newMediaId = () => globalThis.crypto?.randomUUID?.() || 'media-' + Date.now() + '-' + Math.random().toString(36).slice(2);
 const form = $('dossier-form');
 const visual = $('event-visual');
-for (const [key, label] of Object.entries(EVENT_ICONS)) visual.add(new Option(label, key));
+for (const [key, label] of Object.entries(EVENT_ICONS)) {
+  const option = new Option(label, key);
+  option.hidden = !/^\d{2}-/.test(key) || key === "10-montagnes-village";
+  visual.add(option);
+}
 let eventPhotoId = null;
 const dossierFields = ['title', 'sourceText', 'sources', 'theme'];
 const templateLabels = {
@@ -479,8 +483,8 @@ function setForm() {
   for (const key of eventKeys) form.elements['event_' + key].value = key === 'speakers' ? (state.dossier.event?.speakers || []).join('\n') : state.dossier.event?.[key] || '';
   form.elements.event_registrationMode.value = state.dossier.event?.registrationMode || (state.dossier.event?.registrationUrl ? 'external' : 'none');
   form.elements.usePhotos.checked = state.dossier.storyUsesPhotos ?? state.dossier.mediaMode === 'photos';
-  eventPhotoId = state.dossier.eventImageId ?? publicationMedia(state.dossier)[0]?.id ?? null;
-  visual.value = eventIcon(state.dossier) || (state.dossier.eventVisualMode ?? (eventPhotoId ? 'photo' : ''));
+  eventPhotoId = publicationMedia(state.dossier)[0]?.id ?? null;
+  visual.value = eventIcon(state.dossier);
   updateContentType();
   renderMedia();
 }
@@ -495,8 +499,8 @@ function readDossier() {
     dossier.theme = 'Événement';
     dossier.eventImageId = eventPhotoId;
     dossier.eventIcon = eventIcon({eventIcon:visual.value});
-    dossier.eventVisualMode = visual.value;
-    dossier.mediaMode = visual.value === 'photo' && eventPhotoId ? 'photos' : 'none';
+    dossier.eventVisualMode = eventPhotoId ? 'photo' : '';
+    dossier.mediaMode = eventPhotoId ? 'photos' : 'none';
   } else {
     dossier.mediaMode = media.length && dossier.storyUsesPhotos ? 'photos' : 'none';
   }
@@ -511,7 +515,7 @@ function updateContentType() {
   $('story-photos-field').hidden = isEvent;
   $('event-visual-field').hidden = !isEvent;
   $('dossier-preview-button').textContent = isEvent ? 'Prévisualiser la page' : 'Générer l’aperçu';
-  $('drop-zone').querySelector('strong').textContent = isEvent ? 'Glissez une image ici' : 'Glissez les images ici';
+  $('drop-zone').querySelector('strong').textContent = isEvent ? 'Image de l’événement (facultative)' : 'Glissez les images ici';
   $('drop-zone').querySelector('span').textContent = isEvent ? 'ou choisissez un fichier' : 'ou cliquez pour choisir une ou plusieurs images';
   $('drop-zone').setAttribute('aria-label',isEvent?'Choisir l’image de l’événement':'Glisser des images ou choisir des fichiers');
   $('media-files').multiple = !isEvent;
@@ -522,7 +526,7 @@ function updateContentType() {
   $('story-title-help').hidden = isEvent;
   form.elements.title.placeholder = isEvent ? 'Conférence, rencontre, exposition…' : 'Le titre exact de la couverture';
   $('dossier-title').textContent = isEvent ? 'Nouvel évènement' : 'Nouveau récit';
-  $('dossier-intro').textContent = isEvent ? 'Modifiez la description, les informations pratiques et le visuel dans ce formulaire.' : 'Collez le texte relu de votre récit. Ajoutez des images si vous en avez.';
+  $('dossier-intro').textContent = isEvent ? 'Modifiez la description, les informations pratiques, l’image et le pictogramme dans ce formulaire.' : 'Collez le texte relu de votre récit. Ajoutez des images si vous en avez.';
   $('source-text-label').textContent = isEvent ? 'Texte ou programme de l’évènement' : 'Texte du récit';
   $('source-text-help').textContent = isEvent ? 'Vous pouvez aussi renseigner les informations pratiques ci-dessous.' : 'Le Studio propose jusqu’à 10 cartes, couverture comprise. Vous pourrez ensuite ajuster le découpage.';
   form.elements.sourceText.placeholder = isEvent ? 'Collez le programme, la description ou le texte de l’affiche.' : 'Collez votre récit ici.';
@@ -542,8 +546,8 @@ function updateEventVisual() {
   const iconPreview = $('event-icon-preview');
   iconPreview.hidden = !icon;
   if (icon) iconPreview.src = eventIconPreviewUrl(icon);
-  $('drop-zone').hidden = isEvent && visual.value !== 'photo';
-  $('media-count').hidden = isEvent && visual.value !== 'photo';
+  $('drop-zone').hidden = false;
+  $('media-count').hidden = false;
 }
 function updatePreviewVisibility() {
   const waitingForEvent = form.elements.contentType.value === 'evenement' &&
@@ -554,7 +558,7 @@ function updatePreviewVisibility() {
 }
 function renderMedia() {
   const visible = form.elements.contentType.value === 'evenement'
-    ? media.filter(item => visual.value === 'photo' && item.id === eventPhotoId)
+    ? media.filter(item => item.id === eventPhotoId)
     : media;
   const list = $('media-list');
   list.replaceChildren();
@@ -1159,7 +1163,7 @@ function renderWordPressPreview(entry) {
     const url=mediaPreviews.get(item.id)?.dataUrl;
     return url?[{url,alt:item.alt || entry.output.title,credit:typeof item.credit==='string'?item.credit.trim():''}]:[];
   });
-  const links = wordpressPreviewStyles([new URL('./event-page.css?v=2',import.meta.url).href]);
+  const links = wordpressPreviewStyles([new URL('./event-page.css?v=3',import.meta.url).href]);
   let html;
   try { html=renderEventPage(entry,media[0],{preview:true}); }
   catch { html='<p>Complétez les informations du dossier pour afficher l’aperçu WordPress.</p>'; }
@@ -1278,7 +1282,7 @@ function prepareSiteEvent(dossier) {
   const output = {title, summary, contentType:'evenement', siteEvent:true, event};
   renderEventPage({basis:dossier, output});
   const image = publicationMedia(dossier)[0];
-  if (dossier.eventVisualMode === 'photo' && !image) throw new Error('Importez une image ou choisissez un autre visuel.');
+  if (dossier.eventVisualMode === 'photo' && !image) throw new Error('Importez une image ou retirez l’image sélectionnée.');
   if (image && !mediaUrls.has(image.id)) throw new Error('Rattachez « ' + image.name + ' » pour vérifier son rendu.');
   const prepared = act(() => createProposal(saveDossier(state, dossier), output));
   if (prepared) {
@@ -1357,7 +1361,6 @@ $('media-files').addEventListener('change', (event) => {
 async function addFiles(files) {
   const epoch = session.epoch;
   const isEvent = form.elements.contentType.value === 'evenement';
-  if (isEvent && visual.value !== 'photo') return;
   for (const file of files) {
     if (!session.isEpochCurrent(epoch)) return;
     const type = studioFileImageType(file);

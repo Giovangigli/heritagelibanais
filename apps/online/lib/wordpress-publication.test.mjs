@@ -161,11 +161,19 @@ test('the site event page uses one image and the editor’s explicit registratio
   const iconPost=wordpressPostFromProposal(withIcon,'studio-123456789012345678901234',images);
   assert.match(iconPost.content,/studio-event-icon-cedar/);
   assert.match(iconPost.content,/\[hl_studio_event_icon name="cedar"\]/);
-  assert.equal(iconPost.featured_media,undefined);
-  assert.doesNotMatch(iconPost.content,/affiche\.png/);
+  assert.equal(iconPost.featured_media,1);
+  assert.match(iconPost.content,/affiche\.png/);
   const iconPreview=renderEventPage(withIcon,images[0],{preview:true});
   assert.match(iconPreview,/pictogram-cedar\.svg/);
-  assert.equal((iconPreview.match(/<img /g)||[]).length,1);
+  assert.match(iconPreview,/affiche\.png/);
+  assert.match(iconPreview,/studio-event-heading-icon/);
+  assert.equal((iconPreview.match(/<img /g)||[]).length,2);
+  const iconOnly=renderEventPage(withIcon,undefined,{preview:true});
+  assert.equal((iconOnly.match(/<img /g)||[]).length,1);
+  assert.match(iconOnly,/pictogram-cedar\.svg/);
+  assert.doesNotMatch(iconOnly,/affiche\.png/);
+  assert.equal((renderEventPage(proposal,undefined,{preview:true}).match(/<img /g)||[]).length,0);
+  assert.equal((preview.match(/<img /g)||[]).length,1);
   for(const mode of ['none','external']){
     event.registrationMode=mode;
     event.registrationUrl='https://example.org/places';
