@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Studio privé · Héritage Libanais</title>
-  <link rel="stylesheet" href="studio-publication.css">
+  <link rel="stylesheet" href="studio-publication.css?v=editorial-layout">
   <link rel="stylesheet" href="studio-preview.css?v=gabarits-v1">
-  <script type="module" src="studio-publication.js"></script>
+  <script type="module" src="studio-publication.js?v=editorial-layout"></script>
 </head>
 <body>
   <a class="skip" href="#main">Aller au dossier</a>
@@ -217,7 +217,11 @@
       </div>
     </section>
     </div>
-    <section id="publications-view" class="history" hidden aria-labelledby="publications-title"><h2 id="publications-title">Publications du site</h2><button id="publications-refresh" type="button" class="button secondary">Actualiser</button><label>Afficher <select id="publications-filter"><option value="publish">En ligne</option><option value="trash">Corbeille</option><option value="">Toutes</option></select></label><p id="publications-status" class="hint" role="status"></p><ul id="publications-list"></ul></section>
+    <section id="publications-view" class="publications-view" hidden aria-labelledby="publications-title">
+      <div class="section-banner"><div><p class="eyebrow">Gestion éditoriale</p><h2 id="publications-title">Publications du site</h2></div><button id="publications-refresh" type="button" class="button secondary">Actualiser ↻</button></div>
+      <div class="publications-toolbar"><label>Statut <select id="publications-filter"><option value="publish">En ligne</option><option value="trash">Corbeille</option><option value="">Toutes</option></select></label><p id="publications-status" class="hint" role="status"></p></div>
+      <ul id="publications-list" class="publications-grid"></ul>
+    </section>
     <section id="instagram-view" class="mailing-view" aria-labelledby="instagram-title" hidden>
       <div class="panel-head"><h2 id="instagram-title">Instagram</h2><p>Préparez les cartes du récit publié, relisez le rendu et la légende, puis publiez sur le compte connecté.</p></div>
       <div class="mailing-card">
@@ -274,6 +278,14 @@
         <button class="button primary" id="mail-editor-tab" type="button">+ Préparer un envoi</button>
         <button class="button secondary" id="mail-reload" type="button">Actualiser</button></div>
         <p id="mail-calendar-status" role="status" tabindex="-1"></p>
+        <section id="mail-month" class="mail-month" aria-labelledby="mail-month-title" hidden>
+          <div class="mail-month-heading">
+            <h3 id="mail-month-title" aria-live="polite"></h3>
+            <div class="mail-month-controls"><button id="mail-month-prev" type="button" class="button secondary" aria-label="Mois précédent">←</button><button id="mail-month-today" type="button" class="button secondary">Aujourd’hui</button><button id="mail-month-next" type="button" class="button secondary" aria-label="Mois suivant">→</button></div>
+          </div>
+          <div id="mail-month-grid" class="mail-month-grid"></div>
+          <div class="mail-month-legend"><span class="mail-marker proposed">Proposition</span><span class="mail-marker scheduled">Programmé ou transmis à Brevo</span></div>
+        </section>
         <div id="mail-days"></div>
       </section>
       <section id="mail-settings" hidden>
