@@ -1,7 +1,7 @@
 import {composeMail,EVENT_MAILS,renderAutomationPreview} from './brevo-email.mjs';
 import {eventIconPreviewUrl,renderEventPage} from './studio-event-page.mjs';
 import { workflowStepIndex, emptyState, emptyEvent, contentType, EVENT_ICONS, eventIcon, eventPreviewMatches, separateDossiers, eventDetails, dossierGaps, hasIntake, saveDossier, createProposal, proposalSlides, publicationMedia, publicationTextIssue, archive, createStudioSession, requestStudioComposition } from './studio-model.mjs';
-import { buildCompositionInput, storyCreationIssue, applyCompositionResponse, compositionToLegacy, editCompositionCard, ensureComposition, validateCompositionState, CARD_BACKGROUNDS, MEDIA_COUNTS, STORY_GABARITS, suggestImageLayout } from './composition-v2.mjs';
+import { buildCompositionInput, storyCreationIssue, applyCompositionResponse, compositionToLegacy, editCompositionCard, ensureComposition, validateCompositionState, CARD_BACKGROUNDS, MAX_COMPOSITION_PHOTOS, MEDIA_COUNTS, STORY_GABARITS, suggestImageLayout } from './composition-v2.mjs';
 import {renderStoryPreview, renderStoryTemplate} from './studio-publication-page.mjs';
 import {renderInstagramJpeg} from './studio-instagram-render.mjs';
 import {studioFileImageType,STUDIO_IMAGE_LIMIT} from './studio-image-format.mjs';
@@ -1242,7 +1242,7 @@ async function contactSheetData(dossier, job, files) {
 }
 async function sendIntake(dossier, job) {
   session.assertCurrent(job);
-  if (dossier.media.length > 8) throw new Error('Le premier essai n8n accepte huit photos au maximum.');
+  if (dossier.media.length > MAX_COMPOSITION_PHOTOS) throw new Error(`La création du récit accepte ${MAX_COMPOSITION_PHOTOS} photos au maximum.`);
   const files = new Map(mediaFiles);
   const previews = new Map(mediaPreviews);
   const photos = [];

@@ -195,6 +195,30 @@ test('bad input is rejected before any generation and n8n errors preserve their 
   const result=await handleStudioRequest(request('/api/intake','POST',{schema:1,dossier:{sourceText:'Suivi'},photos:[],transport:{action:'poll',ticket:'job-ticket'}}),env,user,options);
   assert.equal((await result.json()).code,'job_expired');assert.equal(calls,1);
 });
+test('story composition forwards ten photos and rejects eleven before contacting n8n', async () => {
+  const {env}=setup();
+  configureWorkspace(env);
+  env.N8N_STUDIO_WEBHOOK_TOKEN=token;
+  const dossier={title:'Le cèdre',sourceText:'Le cèdre est un symbole du Liban.'};
+  const photos=Array.from({length:11},(_,index)=>({id:`photo-${index+1}`,name:`Photo ${index+1}`,selected:true,previewDataUrl:'data:image/jpeg;base64,'+jpeg.toString('base64')}));
+  let calls=0;
+  const compose=selected=>handleStudioRequest(request('/api/intake','POST',{
+    schema:2,dossier,photos:selected,entreeComposition:buildCompositionInput({dossier,photos:selected}),
+  }),env,user,{
+    fetchImpl:async(_url,{body})=>{
+      calls++;
+      const payload=JSON.parse(body);
+      assert.deepEqual(payload.photos,photos.slice(0,10));
+      assert.equal(payload.entreeComposition.medias.length,10);
+      return Response.json({output:{title:dossier.title,summary:dossier.sourceText,cards:'Deux cartes.',caption:''}});
+    },
+  });
+  const accepted=await compose(photos.slice(0,10));
+  assert.equal(accepted.status,200);
+  assert.equal((await accepted.json()).receivedPhotos,10);
+  assert.equal((await compose(photos)).status,400);
+  assert.equal(calls,1);
+});
 test('a story with no recognized title gets an actionable message without a model call', async () => {
   const {env}=setup();
   configureWorkspace(env);

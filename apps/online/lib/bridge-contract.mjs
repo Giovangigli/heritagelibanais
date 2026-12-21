@@ -1,6 +1,6 @@
-import {validateCompositionInput} from '../public/private-studio/composition-v2.mjs';
+import {MAX_COMPOSITION_PHOTOS,validateCompositionInput} from '../public/private-studio/composition-v2.mjs';
 function validPayload(body) {
-  if (![1, 2].includes(body?.schema) || !Array.isArray(body.photos) || body.photos.length > 8) return false;
+  if (![1, 2].includes(body?.schema) || !Array.isArray(body.photos) || body.photos.length > MAX_COMPOSITION_PHOTOS) return false;
   if (body.schema === 2) {
     try { validateCompositionInput(body.entreeComposition); } catch { return false; }
     if (body.entreeComposition.textes.reduce((length, block) => length + block.texte.length + block.separateur.length, 0) > 100_000) return false;
