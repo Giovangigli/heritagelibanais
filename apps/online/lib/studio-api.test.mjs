@@ -9,6 +9,9 @@ const origin='https://studio.example';
 const user={userId:'owner',email:'owner@example.org'};
 const editor={userId:'editor',email:'editor@example.org'};
 const token='test-studio-token-123456789';
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQAAAAA3bvkkAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==', 'base64');
+const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64');
+const webp = Buffer.from('UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAgA0JaQAA3AA/vv9UAA=', 'base64');
 const handleStudioRequest=(request,env,user,options)=>handleRequest(request,env,user,{localDevelopment:true,...options});
 function configureWorkspace(env){
   Object.assign(env,{
@@ -94,19 +97,49 @@ test('concurrent session saves cannot overwrite a newer version and users remain
   assert.equal((await(await handleStudioRequest(request('/api/session'),env,{userId:'other'})).json()).state,null);
 });
 test('images persist separately and another visitor cannot retrieve them',async()=>{
-  const {env}=setup();const image=new Uint8Array([137,80,78,71]);
+  const {env}=setup();const image=new Uint8Array(png);
   const put=new Request(origin+'/api/media/photo-1',{method:'PUT',headers:{origin,'Content-Type':'image/png'},body:image});
   assert.equal((await handleStudioRequest(put,env,user)).status,200);
   const restored=await handleStudioRequest(request('/api/media/photo-1'),env,user);assert.deepEqual(new Uint8Array(await restored.arrayBuffer()),image);
   assert.equal((await handleStudioRequest(request('/api/media/photo-1'),env,{userId:'other'})).status,404);
 });
+test('media PUT validates image signatures and leaves the previous object intact on rejection', async () => {
+  const { env, objects } = setup();
+  const url = '/api/media/photo';
+  const put = (type, body) => handleStudioRequest(new Request(origin + url, {
+    method: 'PUT', headers: { origin, 'Content-Type': type }, body,
+  }), env, user);
+
+  assert.equal((await put('image/png', png)).status, 200);
+  const original = objects.get(user.userId + '/media/photo');
+  for (const [type, body, status] of [
+    ['image/svg+xml', '<svg/>', 415],
+    ['image/png', '<svg/>', 415],
+    ['image/png', jpeg, 415],
+    ['image/webp', webp.subarray(0, 20), 415],
+    ['image/png', new Uint8Array(), 400],
+    ['image/png', new Uint8Array(10 * 1024 * 1024 + 1), 413],
+  ]) {
+    assert.equal((await put(type, body)).status, status);
+    assert.equal(objects.get(user.userId + '/media/photo'), original);
+    assert.equal(objects.size, 1);
+  }
+  for (const [type, body] of [['image/jpeg', jpeg], ['image/webp', webp]]) {
+    assert.equal((await put(type, body)).status, 200);
+    assert.equal((await handleStudioRequest(request(url), env, user)).headers.get('Content-Type'), type);
+  }
+
+  await env.BUCKET.put(user.userId + '/media/legacy', '<svg/>', { httpMetadata: { contentType: 'image/svg+xml' } });
+  assert.equal(await (await handleStudioRequest(request('/api/media/legacy'), env, user)).text(), '<svg/>');
+});
+
 test('managed access scopes drafts and media to the workspace and credential setup to its owner',async()=>{
   const {env}=setup();configureWorkspace(env);
   const state={schema:1,dossier:{sourceText:'Dossier commun.'},proposals:[],history:[]};
   assert.equal((await handleStudioRequest(request('/api/session','PUT',{state,revision:0}),env,user)).status,200);
   const shared=await(await handleStudioRequest(request('/api/session'),env,editor)).json();
   assert.deepEqual(shared.state,state);
-  const image=new Uint8Array([137,80,78,71]);
+  const image=new Uint8Array(png);
   const put=new Request(origin+'/api/media/photo-1',{method:'PUT',headers:{origin,'Content-Type':'image/png'},body:image});
   assert.equal((await handleStudioRequest(put,env,editor)).status,200);
   const restored=await handleStudioRequest(request('/api/media/photo-1'),env,user);
@@ -478,4 +511,57 @@ test('Jetpack credentials are verified and stored separately from WordPress publ
   const stats=await handleStudioRequest(request('/api/statistics/traffic'),env,user,{fetchImpl:traffic});
   assert.equal(stats.status,200);
   assert.deepEqual((await stats.json()).weeks,[{date:'2026-12-14',views:20,visitors:8}]);
+});
+
+test('D1 failure after publication recovers the WordPress ID and persists the actual slug separately', async () => {
+  const { env, sql } = setup();
+  const credential = {type:'application-password',username:'studio.owner',password:'fixture-password-1234'};
+  const secret = await encryptToken(JSON.stringify(credential), env);
+  sql.prepare('INSERT INTO studio_connections VALUES (?,?,?)').run('wordpress:' + user.userId, secret, 'now');
+  const dossier = {...emptyState().dossier,title:'Le cèdre',sourceText:'Le cèdre est un symbole du Liban.'};
+  const state = markReady(createProposal(saveDossier(emptyState(),dossier)));
+  sql.prepare('INSERT INTO studio_sessions VALUES (?,?,?,?)').run(user.userId,JSON.stringify(state),1,'now');
+
+  const prepare = env.DB.prepare;
+  let failWrite = true;
+  env.DB.prepare = (query) => {
+    if (failWrite && query.startsWith('INSERT INTO studio_wordpress_publications')) {
+      failWrite = false;
+      return {bind: () => ({run: async () => { throw new Error('D1 write interrupted'); }})};
+    }
+    return prepare(query);
+  };
+  let key;
+  let published = false;
+  const fetchImpl = async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/publication-reservations')) {
+      const proposed = JSON.parse(init.body).key;
+      if (key) assert.equal(proposed,key);
+      else key = proposed;
+      return Response.json({
+        id:71,status:published?'publish':'draft',
+        slug:published?'le-cedre-2':'hl-studio-reservation-'+key,slug_base:'le-cedre',
+      });
+    }
+    if (init.method === 'GET') return Response.json([]);
+    assert.equal(url.pathname, '/wp-json/wp/v2/posts/71');
+    const data = JSON.parse(init.body);
+    assert.equal(data.slug, published ? undefined : 'le-cedre');
+    published = true;
+    return Response.json({id:71,status:'publish',slug:'le-cedre-2',link:'https://heritage-libanais.fr/le-cedre-2/'});
+  };
+  const publish = () => handleStudioRequest(request('/api/publication/publish','POST',{revision:1,reviewer:'Équipe Studio'}),env,user,{fetchImpl});
+  assert.equal((await publish()).status, 502);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM studio_wordpress_publications').get().n, 0);
+  const retry = await publish();
+  assert.equal(retry.status,200);
+  const {state: saved, post} = await retry.json();
+  assert.equal(post.id,71);
+  assert.equal(saved.draft.wordpressPublicSlug,'le-cedre-2');
+  const row = sql.prepare('SELECT slug, public_slug, post_id, reserved FROM studio_wordpress_publications').get();
+  assert.equal(row.slug,'studio-'+key.slice(0,24));
+  assert.equal(row.public_slug,'le-cedre-2');
+  assert.equal(row.post_id,71);
+  assert.equal(row.reserved,1);
 });

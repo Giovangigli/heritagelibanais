@@ -7,8 +7,8 @@ const BREVO='https://api.brevo.com/v3';
 const ORGANIZATION='6ae79b0ecddd8ac19c05da12';
 const NEWSLETTER_LIST=3;
 const MAILING_FOLDER=1;
-const DAY_CAP=250; // Leave at least 50 of the Free plan's 300 sends for signups and welcome emails.
-const MAX_AUDIENCE=400;
+const FREE_PLAN={type:'free',dayCap:250,maxAudience:400,reserve:50};
+const TRANSACTIONAL_BATCH_LIMIT=1000;
 const MAX_EXTERNAL_REGISTRATIONS=2000;
 const emailKey=email=>email.trim().toLowerCase();
 const failure=(message,status=400,details={})=>Object.assign(new Error(message),{status,...details});
@@ -42,11 +42,27 @@ async function verifyNewsletterList(key,fetchImpl){
     throw error;
   }
 }
-function freeCampaignPlan(account){
-  return Array.isArray(account.plan)?account.plan.find(item=>item.type==='free'&&item.creditsType==='sendLimit'):null;
+function planBoundary(value){
+  if (value === undefined || value === null || value === '') return null;
+  const number=Number(value);
+  return Number.isFinite(number) ? (number < 1e12 ? number*1000 : number) : Date.parse(value);
 }
-function quotaExhausted(plan){
-  return plan.credits===0||plan.credits==='0';
+
+function campaignQuota(account, now=Date.now()){
+  const plans=Array.isArray(account?.plan) ? account.plan : [];
+  const eligible=plans.flatMap(plan=>{
+    if (!plan || !['free','subscription','payAsYouGo'].includes(plan.type) || plan.creditsType!=='sendLimit' ||
+        plan.credits===null || !['number','string'].includes(typeof plan.credits) || String(plan.credits).trim()==='') return [];
+    const start=planBoundary(plan.startDate), end=planBoundary(plan.endDate);
+    const remaining=Number(plan.credits);
+    if (!Number.isSafeInteger(remaining) || remaining<0 || (start!==null && !(start<=now)) ||
+        (end!==null && !(end>now))) return [];
+    return [{type:plan.type,remaining}];
+  });
+  const paid=eligible.filter(plan=>plan.type!=='free').sort((a,b)=>b.remaining-a.remaining)[0];
+  if (paid) return {...paid,dayCap:null,maxAudience:paid.remaining,reserve:0};
+  const free=eligible.find(plan=>plan.type==='free');
+  return free ? {...FREE_PLAN,remaining:free.remaining} : null;
 }
 async function listContacts(key,listId,fetchImpl){
   const contacts=[];
@@ -285,7 +301,7 @@ async function eventEmails(post,input,options){
   }
 }
 
-async function mailingAudience({post,kind},input,{db,workspaceUserId,connectionKey,fetchImpl,listWordPressRegistrations}){
+async function mailingAudience({post,kind},input,{db,workspaceUserId,connectionKey,fetchImpl,listWordPressRegistrations,account}){
   let registrations=null;
   if(kind!=='newsletter'){
     registrations=await eventEmails(post,input,{db,workspaceUserId,listWordPressRegistrations});
@@ -295,29 +311,70 @@ async function mailingAudience({post,kind},input,{db,workspaceUserId,connectionK
   if(kind==='event_registrants')return {people:registrations.map(email=>({email})),registeredCount};
   const key=await connectionKey();
   if(!key)return {people:null,registeredCount,problem:'Connectez Brevo pour vérifier les destinataires.'};
-  await expectedAccount(key,fetchImpl);
+  const currentAccount=account || await expectedAccount(key,fetchImpl);
   await verifyNewsletterList(key,fetchImpl);
   const subscribers=await audience(key,fetchImpl);
   const registered=new Set(registrations);
   const excluded=subscribers.filter(person=>registered.has(emailKey(person.email)));
-  return {people:subscribers.filter(person=>!registered.has(emailKey(person.email))),excluded,registeredCount};
+  return {people:subscribers.filter(person=>!registered.has(emailKey(person.email))),excluded,registeredCount,quota:campaignQuota(currentAccount)};
 }
 
-function audienceProblem({post,purpose,kind,flow},{people,problem}){
+function audienceProblem({post,purpose,kind,flow},{people,problem},quota){
   if(problem)return problem;
   if(!people.length)return kind==='event_registrants'?'Aucune inscription pour cet événement.':'Aucun abonné éligible pour cet envoi.';
-  if(flow){
-    return people.length>DAY_CAP ? `Cette étape est limitée à ${DAY_CAP} destinataires par envoi.` : null;
+  const immediate=Boolean(flow)||kind==='newsletter_unregistered';
+  if(quota && people.length>quota.maxAudience){
+    return `Le forfait Brevo couvre au maximum ${quota.maxAudience} destinataires pour cet envoi.`;
   }
-  if(kind==='newsletter_unregistered'){
-    if(people.length>DAY_CAP)return `Une relance immédiate est limitée à ${DAY_CAP} destinataires.`;
-    return Date.parse(post.eventDate)>Date.now()?null:'Cet événement a déjà commencé.';
+  if(immediate && quota){
+    const limit=Math.min(quota.dayCap??Infinity,quota.remaining-quota.reserve);
+    if(people.length>limit)return quota.reserve
+      ? 'Le quota Brevo restant ne couvre pas cet envoi après la réserve de 50 e-mails.'
+      : 'Le quota Brevo restant ne couvre pas cet envoi.';
   }
-  if(people.length>MAX_AUDIENCE)return `Cet envoi dépasse la limite de ${MAX_AUDIENCE} destinataires.`;
-  if(post.type==='evenement'&&purpose!=='thanks'&&Date.parse(post.eventDate)<=Date.parse(nextParisMorning(Math.ceil(people.length/DAY_CAP)))){
+  if(flow)return null;
+  if(kind==='newsletter_unregistered')return Date.parse(post.eventDate)>Date.now()?null:'Cet événement a déjà commencé.';
+  const days=quota?.dayCap ? Math.ceil(people.length/quota.dayCap) : 1;
+  if(post.type==='evenement'&&purpose!=='thanks'&&Date.parse(post.eventDate)<=Date.parse(nextParisMorning(days))){
     return 'L’envoi ne peut pas atteindre tous les destinataires avant l’événement.';
   }
   return null;
+}
+
+async function scheduleMailingBatches({people,quota,eventNotice,immediate,db,workspaceUserId,time,post,purpose}){
+  if (immediate || !quota.dayCap) {
+    const size=eventNotice ? (quota.dayCap ?? TRANSACTIONAL_BATCH_LIMIT) : people.length;
+    const batches=[];
+    for (let offset=0;offset<people.length;offset+=size) {
+      batches.push({
+        recipients:people.slice(offset,offset+size),
+        scheduledAt:immediate ? null : nextParisMorning(1,time),
+      });
+    }
+    return batches;
+  }
+
+  const usage=await db.prepare(`
+    SELECT json_extract(batch.value,'$.scheduledAt') AS scheduled_at,
+           SUM(json_extract(batch.value,'$.count')) AS used
+    FROM studio_mailing_jobs AS job, json_each(job.state_json,'$.batches') AS batch
+    WHERE job.user_id = ? AND json_extract(job.state_json,'$.status') <> 'not_sent'
+      AND json_extract(batch.value,'$.scheduledAt') >= ?
+    GROUP BY scheduled_at`
+  ).bind(workspaceUserId,time.toISOString()).all();
+  const byDay=new Map((usage.results||[]).map(row=>[row.scheduled_at,Number(row.used)]));
+  const deadline=post.type==='evenement'&&purpose!=='thanks' ? Date.parse(post.eventDate) : Infinity;
+  const batches=[];
+  for (let offset=0, day=1; offset<people.length; day++) {
+    const scheduledAt=nextParisMorning(day,time);
+    if (Date.parse(scheduledAt)>=deadline) throw failure('Le quota restant avant l’événement ne couvre pas tous les destinataires.',409);
+    const available=quota.dayCap-(byDay.get(scheduledAt)||0);
+    if (available<=0) continue;
+    const recipients=people.slice(offset,offset+available);
+    batches.push({recipients,scheduledAt});
+    offset+=recipients.length;
+  }
+  return batches;
 }
 
 function mailingHash({post,email,purpose,kind,flow},people){
@@ -326,6 +383,48 @@ function mailingHash({post,email,purpose,kind,flow},people){
 
 async function hash(value){const bytes=new TextEncoder().encode(JSON.stringify(value));return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');}
 async function saveJob(db,job){await db.prepare('UPDATE studio_mailing_jobs SET state_json = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(job),new Date().toISOString(),job.id).run();}
+
+async function cleanupCampaignLists(key, job, fetchImpl) {
+  const result={deleted:0,pending:0,retained:0};
+  for (const batch of job.batches || []) {
+    if (!batch.listName || !batch.campaignName || !Number.isSafeInteger(batch.listId) ||
+        batch.listId<1 || batch.listId===NEWSLETTER_LIST || !Number.isSafeInteger(batch.campaignId) || batch.campaignId<1) continue;
+    if (batch.listCleanup==='deleted' || batch.listCleanup==='retained') {
+      result[batch.listCleanup]++;
+      continue;
+    }
+    try {
+      const campaign=await brevo(key,`/emailCampaigns/${batch.campaignId}?excludeHtmlContent=true`,{fetchImpl});
+      if (campaign?.status!=='sent') {
+        result.pending++;
+        continue;
+      }
+      if (campaign.id!==batch.campaignId || campaign.name!==batch.campaignName ||
+          !Array.isArray(campaign.recipients?.lists) || !campaign.recipients.lists.includes(batch.listId)) {
+        batch.listCleanup='retained';
+        result.retained++;
+        continue;
+      }
+      const listPath=`/contacts/lists/${batch.listId}`;
+      try {
+        const list=await brevo(key,listPath,{fetchImpl});
+        if (list?.id!==batch.listId || list.name!==batch.listName || list.folderId!==MAILING_FOLDER) {
+          batch.listCleanup='retained';
+          result.retained++;
+          continue;
+        }
+        await brevo(key,listPath,{method:'DELETE',fetchImpl});
+      } catch (error) {
+        if (error.providerStatus!==404) throw error;
+      }
+      batch.listCleanup='deleted';
+      result.deleted++;
+    } catch {
+      result.pending++;
+    }
+  }
+  return result;
+}
 
 async function flowSettings(db,workspaceId){
   const row=await db.prepare('SELECT rules_json,revision FROM studio_mailing_flow_settings WHERE workspace_id = ?')
@@ -409,8 +508,11 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     }));
     const scheduled=jobs.filter(job=>['scheduled','submitted'].includes(job.status)).flatMap(job=>{
       const dates=job.batches?.map(batch=>batch.scheduledAt).filter(Boolean);
-      return (dates?.length?dates:[job.submittedAt||job.createdAt]).map(at=>({
+      const slots=dates?.length?dates:[job.submittedAt||job.createdAt];
+      const cleanup=job.batches?.some(batch=>batch.listName && batch.campaignId && !batch.listCleanup);
+      return slots.map((at,index)=>({
         at,title:job.title,step:job.flowStep,purpose:job.purpose,status:job.status,
+        ...(cleanup && index===slots.length-1 ? {cleanupJobId:job.id} : {}),
       }));
     });
     return json({posts,calendar,scheduled});
@@ -563,7 +665,7 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     const checked=(status,reason,fields={})=>json({
       status,reason,connected,lastCheckedAt:new Date().toISOString(),connectionManaged,
       canManageConnections,canScheduleMailing,eligible:null,senderEmail:null,readyToSend:false,
-      dayCap:DAY_CAP,maxAudience:MAX_AUDIENCE,...fields,
+      dayCap:null,maxAudience:null,...fields,
     });
     try{
       const key=await connectionKey();
@@ -571,12 +673,13 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
       const account=await expectedAccount(key,fetchImpl);
       connected=true;
       await verifyNewsletterList(key,fetchImpl);
-      const plan=freeCampaignPlan(account);
-      if(!plan)return checked('needs_configuration','plan_mismatch');
+      const quota=campaignQuota(account);
+      if(!quota)return checked('needs_configuration','plan_mismatch');
+      const limits={plan:quota.type,dayCap:quota.dayCap,maxAudience:quota.maxAudience,remaining:quota.remaining,reserve:quota.reserve};
       const [people,sender]=await Promise.all([audience(key,fetchImpl),publicSender(key,fetchImpl,env.BREVO_SENDER_EMAIL)]);
       if(!sender)return checked('needs_configuration','sender_not_ready',{eligible:people.length});
-      if(quotaExhausted(plan))return checked('unavailable','quota_exhausted',{eligible:people.length,senderEmail:sender.email});
-      return checked('ready',null,{eligible:people.length,senderEmail:sender.email,readyToSend:canScheduleMailing});
+      if(!quota.remaining)return checked('unavailable','quota_exhausted',{...limits,eligible:people.length,senderEmail:sender.email});
+      return checked('ready',null,{...limits,eligible:people.length,senderEmail:sender.email,readyToSend:canScheduleMailing});
     }catch(error){
       if([401,403].includes(error.providerStatus))return checked('needs_configuration','credentials_rejected',{connected:false});
       if(error.reason)return checked('needs_configuration',error.reason,{connected});
@@ -613,6 +716,13 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     let recipients;
     try{
       recipients=await mailingAudience(draft,input,{db,workspaceUserId,connectionKey,fetchImpl,listWordPressRegistrations});
+      if (draft.kind==='event_registrants' && recipients.people) {
+        const key=await Promise.resolve(connectionKey()).catch(()=>null);
+        if (key) {
+          const account=await expectedAccount(key,fetchImpl).catch(()=>null);
+          recipients.quota=campaignQuota(account);
+        }
+      }
     }catch(error){
       recipients={people:null,registeredCount:null,problem:error.status===400?error.message:'Le Studio n’a pas pu vérifier les destinataires.'};
     }
@@ -622,13 +732,28 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     return json({
       post,email,intro,
       audience:{kind,name,count:recipients.people?.length??null,registeredCount:recipients.registeredCount,
-        excludedCount:recipients.excluded?.length??null,problem:audienceProblem(draft,recipients)||flowConfirmation(draft,input)},
+        excludedCount:recipients.excluded?.length??null,problem:audienceProblem(draft,recipients,recipients.quota)||flowConfirmation(draft,input)},
       contentHash:await mailingHash(draft,recipients.people),
     });
   }
   if(path==='/api/mailing/jobs'&&request.method==='GET'){
     const rows=await db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 20').bind(workspaceUserId).all();
     return json({jobs:(rows.results||[]).map(row=>JSON.parse(row.state_json))});
+  }
+  if(path==='/api/mailing/cleanup'&&request.method==='POST'){
+    if(!canScheduleMailing)throw failure('Votre compte ne peut pas nettoyer les listes de campagne.',403);
+    const {jobId}=await bodyJson(request,1024);
+    if(typeof jobId!=='string'||!/^[0-9a-f-]{36}$/i.test(jobId))throw failure('Référence de campagne invalide.');
+    const saved=await db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE id = ? AND user_id = ?')
+      .bind(jobId,workspaceUserId).first();
+    const job=saved ? JSON.parse(saved.state_json) : null;
+    if(!job || !['scheduled','submitted','needs_review'].includes(job.status))throw failure('Cette campagne ne peut pas être vérifiée.',409);
+    const key=await connectionKey();
+    if(!key)throw failure('Connectez Brevo pour vérifier la campagne.',409);
+    await expectedAccount(key,fetchImpl);
+    const result=await cleanupCampaignLists(key,job,fetchImpl);
+    await saveJob(db,job);
+    return json({job,cleanup:result});
   }
   if(path==='/api/mailing/send'&&request.method==='POST'){
     if(!canScheduleMailing)throw failure('Votre compte ne peut pas programmer de newsletter.',403);
@@ -645,56 +770,71 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
     const immediate=Boolean(draft.flow)||kind==='newsletter_unregistered';
 
     const account=await expectedAccount(key,fetchImpl);
-    const plan=freeCampaignPlan(account);
-    if(!plan)throw failure('Le forfait Free Brevo a changé. Vérifiez-le avant l’envoi.',409);
-    if(quotaExhausted(plan))throw failure('Le quota quotidien Brevo est atteint. Réessayez après son renouvellement.',409);
-    const recipients=await mailingAudience(draft,input,{db,workspaceUserId,connectionKey:()=>key,fetchImpl,listWordPressRegistrations});
+    const quota=campaignQuota(account);
+    if(!quota)throw failure('Le forfait e-mail actif de Brevo n’a pas pu être vérifié.',409);
+    if(!quota.remaining)throw failure('Le quota Brevo est atteint. Réessayez après son renouvellement.',409);
+    const recipients=await mailingAudience(draft,input,{db,workspaceUserId,connectionKey:()=>key,fetchImpl,listWordPressRegistrations,account});
     const contentHash=await mailingHash(draft,recipients.people);
     if(recipients.people&&contentHash!==input.contentHash)throw failure('La publication, l’e-mail ou les destinataires ont changé. Recommencez la prévisualisation.',409);
-    const problem=audienceProblem(draft,recipients)||flowConfirmation(draft,input);
+    const problem=audienceProblem(draft,recipients,quota)||flowConfirmation(draft,input);
     if(problem)throw failure(problem,409);
     const {people}=recipients;
-    const credits=Number(plan.credits);
-    if(immediate&&(!Number.isFinite(credits)||credits-50<people.length)){
-      throw failure('Le quota Brevo restant ne couvre pas cet envoi après la réserve de 50 e-mails.',409);
-    }
     const sender=await publicSender(key,fetchImpl,env.BREVO_SENDER_EMAIL);
     if(!sender)throw failure('Authentifiez heritage-libanais.fr et activez une adresse expéditrice sur ce domaine avant un envoi public.',409);
     const replyTo=typeof env.BREVO_REPLY_TO==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.BREVO_REPLY_TO)?env.BREVO_REPLY_TO:sender.email;
-    const batches=[];for(let i=0;i<people.length;i+=DAY_CAP)batches.push(people.slice(i,i+DAY_CAP));
-    const now=new Date().toISOString(),job={id:crypto.randomUUID(),postId:post.id,title:post.title,type:post.type,purpose,audience:kind,contentHash,actorUserId:user.userId,createdAt:now,...(draft.flow?{flowStep:draft.flow.id,eventAt:draft.flow.eventAt}:{}),status:'preparing',batches:[],error:null};
+    const time=new Date();
+    const batches=await scheduleMailingBatches({people,quota,eventNotice,immediate,db,workspaceUserId,time,post,purpose});
+    const planned=batches.map(batch=>({count:batch.recipients.length,scheduledAt:batch.scheduledAt,status:'planned'}));
+    const now=time.toISOString(),job={id:crypto.randomUUID(),postId:post.id,title:post.title,type:post.type,purpose,audience:kind,contentHash,actorUserId:user.userId,createdAt:now,...(draft.flow?{flowStep:draft.flow.id,eventAt:draft.flow.eventAt}:{}),status:'preparing',batches:planned,error:null};
     const reserved=await db.prepare(`
       INSERT OR IGNORE INTO studio_mailing_jobs (id,user_id,request_id,content_hash,state_json,created_at,updated_at)
       SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (
         SELECT 1 FROM studio_mailing_flow_cancellations WHERE workspace_id = ? AND post_id = ? AND step_id = ?
       ) AND (
         SELECT scheduled_day FROM studio_mailing_flow_dates WHERE workspace_id = ? AND post_id = ? AND step_id = ?
-      ) IS ? RETURNING id`
+      ) IS ? AND NOT EXISTS (
+        SELECT 1 FROM json_each(?) AS next
+        WHERE json_extract(next.value,'$.scheduledAt') IS NOT NULL
+          AND json_extract(next.value,'$.count') + COALESCE((
+            SELECT SUM(json_extract(batch.value,'$.count'))
+            FROM studio_mailing_jobs AS other, json_each(other.state_json,'$.batches') AS batch
+            WHERE other.user_id = ? AND json_extract(other.state_json,'$.status') <> 'not_sent'
+              AND json_extract(batch.value,'$.scheduledAt') = json_extract(next.value,'$.scheduledAt')
+          ),0) > ?
+      ) RETURNING id`
     ).bind(job.id,workspaceUserId,requestId,contentHash,JSON.stringify(job),now,now,
-      workspaceUserId,post.id,draft.flow?.id??null,workspaceUserId,post.id,draft.flow?.id??null,draft.flow?.manualDate??null).first();
+      workspaceUserId,post.id,draft.flow?.id??null,workspaceUserId,post.id,draft.flow?.id??null,draft.flow?.manualDate??null,
+      JSON.stringify(!immediate && quota.dayCap ? planned : []),workspaceUserId,quota.dayCap??0).first();
     const existing=await db.prepare('SELECT state_json FROM studio_mailing_jobs WHERE request_id = ? AND user_id = ?').bind(requestId,workspaceUserId).first();
     if(!existing){
       if(draft.flow&&!reserved)throw failure('Cet e-mail a changé dans le calendrier. Recommencez la prévisualisation.',409);
-      throw failure('Une demande d’envoi existe déjà avec cette référence.',409);
+      throw failure('Un autre envoi a pu réserver le même quota. Actualisez le calendrier puis réessayez.',409);
     }
     if(JSON.parse(existing.state_json).id!==job.id)return json({job:JSON.parse(existing.state_json)});
     const verifyImmediateSend=async()=>{
       const latestDraft=await flowDraft(input,fetchImpl,db,workspaceUserId,{ownJobId:job.id});
-      const latest=await mailingAudience(latestDraft,input,{db,workspaceUserId,connectionKey:()=>key,fetchImpl,listWordPressRegistrations});
+      const latestAccount=await expectedAccount(key,fetchImpl);
+      const latest=await mailingAudience(latestDraft,input,{db,workspaceUserId,connectionKey:()=>key,fetchImpl,listWordPressRegistrations,account:latestAccount});
       if(audienceProblem(latestDraft,latest)||await mailingHash(latestDraft,latest.people)!==contentHash){
         throw failure('La publication, l’e-mail ou les destinataires ont changé. Recommencez la prévisualisation.',409);
       }
+      const latestQuota=campaignQuota(latestAccount);
+      if(!latestQuota)throw failure('Le forfait e-mail actif de Brevo n’a pas pu être vérifié.',409);
+      return latestQuota;
     };
     let dispatchStarted=false;
     try{
       for(let i=0;i<batches.length;i++){
-        const scheduledAt=immediate?null:nextParisMorning(i+1,new Date(now));
-        const recipients=batches[i];
+        const {scheduledAt,recipients}=batches[i];
         if(eventNotice){
           const part={count:recipients.length,scheduledAt,status:'preparing',batchId:crypto.randomUUID()};
-          job.batches.push(part);
+          job.batches[i]=part;
           await saveJob(db,job);
-          if(immediate)await verifyImmediateSend();
+          if(immediate){
+            const latestQuota=await verifyImmediateSend();
+            const problem=audienceProblem(draft,{people:recipients},latestQuota);
+            if(problem)throw failure(problem,409);
+          }
           dispatchStarted=true;
           const result=await brevo(key,'/smtp/email',{method:'POST',body:{
             sender:{email:sender.email,name:'Héritage Libanais'},replyTo:{email:replyTo},subject:email.subject,htmlContent:email.html,
@@ -705,18 +845,22 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
           await saveJob(db,job);
           continue;
         }
-        const list=await brevo(key,'/contacts/lists',{method:'POST',body:{name:`Mailing Héritage Libanais · ${job.id.slice(0,8)} · ${i+1}/${batches.length}`,folderId:MAILING_FOLDER},fetchImpl});
+        const listName=`Mailing Héritage Libanais · ${job.id.slice(0,8)} · ${i+1}/${batches.length}`;
+        const campaignName=`${post.type==='evenement'?EVENT_MAILS[purpose].label:'La Newsletter'} · ${post.title} · ${job.id.slice(0,8)} · ${i+1}/${batches.length}`;
+        const list=await brevo(key,'/contacts/lists',{method:'POST',body:{name:listName,folderId:MAILING_FOLDER},fetchImpl});
         if(!Number.isSafeInteger(list?.id)||list.id<=0||list.id===NEWSLETTER_LIST)throw failure('La liste de diffusion n’a pas été créée.',502);
-        const part={listId:list.id,count:recipients.length,scheduledAt,campaignId:null,status:'list_created'};job.batches.push(part);await saveJob(db,job);
+        const part={listId:list.id,listName,campaignName,count:recipients.length,scheduledAt,campaignId:null,status:'list_created'};job.batches[i]=part;await saveJob(db,job);
         await setListMembers(key,list.id,'add',recipients.map(person=>person.id),fetchImpl);
         part.status='list_ready';await saveJob(db,job);
-        const campaign=await brevo(key,'/emailCampaigns',{method:'POST',body:{name:`${post.type==='evenement'?EVENT_MAILS[purpose].label:'La Newsletter'} · ${post.title} · ${job.id.slice(0,8)} · ${i+1}/${batches.length}`,sender:{email:sender.email,name:'Héritage Libanais'},replyTo,subject:email.subject,previewText:email.previewText,htmlContent:email.html,
+        const campaign=await brevo(key,'/emailCampaigns',{method:'POST',body:{name:campaignName,sender:{email:sender.email,name:'Héritage Libanais'},replyTo,subject:email.subject,previewText:email.previewText,htmlContent:email.html,
           recipients:{listIds:[list.id]},...(scheduledAt?{scheduledAt}:{})},fetchImpl});
         if(!Number.isSafeInteger(campaign?.id))throw failure('La campagne Brevo n’a pas été créée.',502);
         part.campaignId=campaign.id;part.status='campaign_created';await saveJob(db,job);
         if(immediate){
           await verifyListMembers(key,list.id,new Set(people.map(person=>person.id)),fetchImpl);
-          await verifyImmediateSend();
+          const latestQuota=await verifyImmediateSend();
+          const problem=audienceProblem(draft,{people:recipients},latestQuota);
+          if(problem)throw failure(problem,409);
           dispatchStarted=true;
           await brevo(key,`/emailCampaigns/${campaign.id}/sendNow`,{method:'POST',fetchImpl});
           part.status='submitted';await saveJob(db,job);
@@ -727,7 +871,7 @@ export async function handleMailingRequest(path,request,env,user,{db,bodyJson,en
           await brevo(key,`/emailCampaigns/${campaign.id}`,{method:'PUT',body:{scheduledAt},fetchImpl});
           detail=await brevo(key,`/emailCampaigns/${campaign.id}?excludeHtmlContent=true`,{fetchImpl});
         }
-        if(!['queued','inProcess','sent'].includes(detail?.status))throw failure('Brevo a conservé la campagne en brouillon. Aucun envoi automatique confirmé.',502);
+        if(!['queued','in_process','inProcess','sent'].includes(detail?.status))throw failure('Brevo a conservé la campagne en brouillon. Aucun envoi automatique confirmé.',502);
         part.status=detail.status;await saveJob(db,job);
       }
       job.status=immediate?'submitted':'scheduled';if(draft.flow)job.submittedAt=new Date().toISOString();await saveJob(db,job);return json({job});

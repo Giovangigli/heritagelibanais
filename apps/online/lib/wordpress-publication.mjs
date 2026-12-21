@@ -38,7 +38,13 @@ async function requestWordPress(connection, url, options, fetchImpl) {
     signal: AbortSignal.timeout(15000),
   }).catch(()=>{throw failure('WordPress ne répond pas. Vérifiez la publication avant de réessayer.');});
   const payload = await response.json().catch(() => null);
-  if (!response.ok) throw failure(response.status === 401 || response.status === 403 ? 'La connexion WordPress a été refusée.' : `WordPress a refusé l’opération (${response.status}).`, response.status === 401 || response.status === 403 ? 503 : 502);
+  if (!response.ok) {
+    const authorizationFailed = response.status === 401 || response.status === 403;
+    throw Object.assign(
+      failure(authorizationFailed ? 'La connexion WordPress a été refusée.' : `WordPress a refusé l’opération (${response.status}).`, authorizationFailed ? 503 : 502),
+      { wordpressStatus: response.status, wordpressCode: payload?.code },
+    );
+  }
   return payload;
 }
 
@@ -117,27 +123,107 @@ export async function verifyWordPressToken(connection,fetchImpl=fetch){
   return true;
 }
 
-async function uploadMedia(connection, image, fetchImpl) {
+async function reserveStudioPost(connection, key, kind, title, fetchImpl) {
+  let reservation;
+  try {
+    reservation = await requestWordPress(connection, `https://${SITE}/wp-json/heritage-events/v1/publication-reservations`, {
+      method: 'POST', body: JSON.stringify({ key, kind, title }),
+    }, fetchImpl);
+  } catch (error) {
+    if (error.wordpressStatus === 404 && error.wordpressCode === 'rest_no_route') {
+      throw failure('Le module WordPress de réservation doit être activé avant une nouvelle publication.', 409);
+    }
+    throw error;
+  }
+  if (!Number.isSafeInteger(reservation?.id) || reservation.id < 1 ||
+      !['draft', 'publish'].includes(reservation.status) ||
+      typeof reservation.slug_base !== 'string' || !reservation.slug_base ||
+      (reservation.status === 'draft' && reservation.slug !== 'hl-studio-reservation-' + key)) {
+    throw failure('WordPress n’a pas confirmé la réservation du dossier.');
+  }
+  return reservation;
+}
+
+async function digestHex(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function studioAttachmentSlug(key, image) {
+  const bytesHash = await digestHex(image.bytes);
+  const fields = [key, image.mediaId, image.name, image.contentType, image.alt, image.credit, bytesHash];
+  return 'hl-studio-media-' + (await digestHex(new TextEncoder().encode(JSON.stringify(fields)))).slice(0, 40);
+}
+
+function publishedMedia(payload, image) {
+  if (!Number.isSafeInteger(payload?.id) || payload.id < 1 || !payload?.source_url?.startsWith('https://') ||
+      (payload.mime_type && payload.mime_type !== image.contentType)) {
+    throw failure('WordPress n’a pas accepté une image. La publication a été arrêtée.');
+  }
+  return {id:payload.id,mediaId:image.mediaId,url:payload.source_url,alt:image.alt,credit:image.credit};
+}
+
+async function uploadMedia(connection, image, fetchImpl, slug) {
   const {api,authorization}=wordpressAccess(connection);
   const url=`${api}/media`;
+  if (slug) {
+    const search = new URL(url);
+    search.searchParams.set('slug', slug);
+    search.searchParams.set('context', 'edit');
+    const matches = await requestWordPress(connection, search.href, { method: 'GET' }, fetchImpl);
+    if (!Array.isArray(matches) || matches.length > 1 || (matches.length && matches[0].slug !== slug)) {
+      throw failure('WordPress n’a pas confirmé l’état du visuel transféré.');
+    }
+    if (matches.length) return publishedMedia(matches[0], image);
+  }
   const form=new FormData();
   form.append('file',new Blob([image.bytes],{type:image.contentType}),image.name);
   form.append('alt_text',image.alt);
+  if (slug) form.append('slug', slug);
   if (image.credit) form.append('caption',image.credit);
   const response=await fetchImpl(url,{method:'POST',headers:{Authorization:authorization,Accept:'application/json'},body:form,signal:AbortSignal.timeout(30000)}).catch(()=>{
     throw failure('Le transfert de l’image vers WordPress a échoué. Réessayez après avoir vérifié la connexion.');
   });
   const payload=await response.json().catch(()=>null);
-  if(!response.ok||!Number.isSafeInteger(payload?.id)||!payload?.source_url?.startsWith('https://'))throw failure('WordPress n’a pas accepté une image. La publication a été arrêtée.');
-  return {id:payload.id,mediaId:image.mediaId,url:payload.source_url,alt:image.alt,credit:image.credit};
+  if (!response.ok || (slug && payload?.slug !== slug)) {
+    throw failure('WordPress n’a pas confirmé le transfert de l’image. Vous pouvez reprendre la publication.');
+  }
+  return publishedMedia(payload, image);
 }
 
-export async function uploadWordPressMedia(connection,image,fetchImpl=fetch){
-  return uploadMedia(connection,image,fetchImpl);
+export async function uploadWordPressMedia(connection,image,fetchImpl=fetch,slug){
+  return uploadMedia(connection,image,fetchImpl,slug);
 }
 
-export async function publishWordPressPost(connection, proposal, slug, fetchImpl = fetch, media = [], postId = null) {
+export async function deleteTemporaryInstagramMedia(connection,asset,fetchImpl=fetch) {
+  if (!Number.isSafeInteger(asset.media_id) || asset.media_id < 1 ||
+      !/^instagram-[1-9][0-9]*-[a-f0-9-]{36}$/.test(asset.cleanup_slug)) return 'retained';
+  const {api} = wordpressAccess(connection);
+  const url = `${api}/media/${asset.media_id}`;
+  let media;
+  try {
+    media = await requestWordPress(connection, url + '?context=edit', {method:'GET'}, fetchImpl);
+  } catch (error) {
+    if (error.wordpressStatus === 404 && error.wordpressCode === 'rest_post_invalid_id') return 'deleted';
+    throw error;
+  }
+  if (media?.id !== asset.media_id || media.slug !== asset.cleanup_slug || media.source_url !== asset.url ||
+      ![null,0].includes(media.post)) return 'retained';
+  try {
+    const deleted = await requestWordPress(connection, url + '?force=true', {method:'DELETE'}, fetchImpl);
+    if (deleted?.deleted !== true || deleted.previous?.id !== asset.media_id) {
+      throw failure('WordPress n’a pas confirmé le nettoyage de la carte Instagram.');
+    }
+  } catch (error) {
+    if (error.wordpressStatus !== 404 || error.wordpressCode !== 'rest_post_invalid_id') throw error;
+  }
+  return 'deleted';
+}
+
+export async function publishWordPressPost(connection, proposal, slug, fetchImpl = fetch, media = [], postId = null, options = {}) {
   const {api}=wordpressAccess(connection);
+  const kind = options.kind || (proposal.output.contentType === 'evenement' || proposal.basis.contentType === 'evenement' ? 'evenement' : 'recit');
+  let reservation = null;
   if (postId === null) {
     const search = new URL(`${api}/posts`);
     search.searchParams.set('slug', slug);
@@ -151,6 +237,9 @@ export async function publishWordPressPost(connection, proposal, slug, fetchImpl
         throw failure('Une publication WordPress existe déjà avec cette référence, mais son état doit être vérifié.', 409);
       }
       postId=post.id;
+    } else if (connection?.type === 'application-password' && options.dossierKey) {
+      reservation = await reserveStudioPost(connection, options.dossierKey, kind, proposal.output.title.trim(), fetchImpl);
+      postId = reservation.id;
     }
   } else {
     const current = await requestWordPress(connection, `${api}/posts/${postId}?context=edit`, {method:'GET'}, fetchImpl);
@@ -159,10 +248,16 @@ export async function publishWordPressPost(connection, proposal, slug, fetchImpl
     }
   }
   const uploaded = [];
-  const images = proposal.output.contentType === 'evenement' || proposal.basis.contentType === 'evenement' ? media.slice(0,1) : media;
-  for (const image of images) uploaded.push(await uploadMedia(connection,image,fetchImpl));
+  const images = kind === 'evenement' ? media.slice(0,1) : media;
+  const recoverable = options.dossierKey && (reservation || options.readableSlug);
+  for (const image of images) {
+    const attachmentSlug = recoverable ? await studioAttachmentSlug(options.dossierKey, image) : undefined;
+    uploaded.push(await uploadMedia(connection, image, fetchImpl, attachmentSlug));
+  }
   const payload = wordpressPostFromProposal(proposal, slug, uploaded);
-  if (postId !== null) {
+  if (reservation?.status === 'draft') {
+    payload.slug = reservation.slug_base;
+  } else if (postId !== null) {
     // Keep the existing permalink even if an editor changed the WordPress slug.
     delete payload.slug;
     delete payload.status;
@@ -173,7 +268,15 @@ export async function publishWordPressPost(connection, proposal, slug, fetchImpl
   if (!Number.isSafeInteger(post?.id) || (postId !== null && post.id !== postId) || post.status !== 'publish' || !post.link?.startsWith(`https://${SITE}/`)) {
     throw failure('WordPress a répondu sans publication vérifiable. Vérifiez le site avant de recommencer.');
   }
-  return {id:post.id,url:post.link,status:post.status};
+  if (reservation && (typeof post.slug !== 'string' || !post.slug ||
+      (reservation.status === 'draft' && post.slug === reservation.slug))) {
+    throw failure('WordPress n’a pas confirmé le permalien de la publication.');
+  }
+  return {
+    id:post.id, url:post.link, status:post.status,
+    ...(typeof post.slug === 'string' && post.slug && { slug: post.slug }),
+    ...(recoverable && { reserved: true }),
+  };
 }
 
 export async function trashWordPressPost(connection, postId, fetchImpl = fetch) {

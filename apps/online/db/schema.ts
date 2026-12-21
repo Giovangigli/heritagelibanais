@@ -33,6 +33,8 @@ export const brevoEventLists=sqliteTable('studio_brevo_event_lists',{
 },table=>[primaryKey({columns:[table.workspaceId,table.eventPostId]})]);
 export const wordpressPublications=sqliteTable('studio_wordpress_publications',{
   slug:text('slug').primaryKey(),
+  publicSlug:text('public_slug'),
+  reserved:integer('reserved',{mode:'boolean'}).notNull().default(false),
   userId:text('user_id').notNull(),
   postId:integer('post_id').notNull(),
   title:text('title').notNull(),
@@ -68,6 +70,8 @@ export const instagramAssets = sqliteTable('studio_instagram_assets', {
   postId:integer('post_id').notNull(),
   mediaId:integer('media_id').notNull(),
   url:text('url').notNull(),
+  cleanupSlug:text('cleanup_slug'),
+  cleanupStatus:text('cleanup_status'),
   createdAt:text('created_at').notNull(),
 });
 export const instagramJobs = sqliteTable('studio_instagram_jobs', {

@@ -32,7 +32,7 @@ export function storyCoverMedia(proposal, uploadedMedia) {
 }
 
 export function renderStoryPreview(proposal, media) {
-  return renderStoryPublication(proposal, media, '', true);
+  return renderStoryPublication(proposal, media, true);
 }
 
 function renderStoryCard(slide, index, total, mediaById) {
@@ -82,13 +82,17 @@ function storyCarousel(cards, count, heading = '', sources = '') {
   return content.replaceAll('[', '&#91;').replaceAll(']', '&#93;');
 }
 
-function renderStoryPublication(proposal, uploadedMedia, sources, preview = false) {
+function renderStoryPublication(proposal, uploadedMedia, preview = false) {
   const slides = storySlides(proposal, uploadedMedia);
   const mediaById = new Map(uploadedMedia.map(item => [item.mediaId, item]));
   const cards = slides.map((slide, index) => renderStoryCard(slide, index, slides.length, mediaById)).join('');
 
   const heading = !preview
     ? `<header class="container publication-detail-heading"><h1 class="section-title">${escapeHtml(proposal.output.title)}</h1></header>`
+    : '';
+  const sourceNotes = paragraph(proposal.basis.sources);
+  const sources = sourceNotes
+    ? `<section class="carousel-source-notes"><h2>Sources</h2><div class="source-note-text">${sourceNotes}</div></section>`
     : '';
   return storyCarousel(cards, slides.length, heading, sources);
 }
@@ -107,8 +111,7 @@ export function renderPublicationContent(proposal, uploadedMedia = []) {
   const { basis, output } = proposal;
   const event = output.contentType === 'evenement' || basis.contentType === 'evenement';
   if (!event) {
-    const sources = basis.sources?.trim() ? `<section class="carousel-source-notes"><h2>Sources</h2><div class="source-note-text">${paragraph(basis.sources)}</div></section>` : '';
-    return renderStoryPublication(proposal, uploadedMedia, sources);
+    return renderStoryPublication(proposal, uploadedMedia);
   }
   const details = output.event || basis.event || {};
   const body = approvedBody(proposal);

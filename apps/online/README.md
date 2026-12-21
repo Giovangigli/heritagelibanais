@@ -139,3 +139,49 @@ The portable build runs Vinext directly without a host `timeout` command. The ma
 
 - [vinext Documentation](https://github.com/cloudflare/vinext)
 - [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+
+### Slugs lisibles des publications WordPress
+
+Pour les nouvelles publications avec un mot de passe d’application, activer
+d’abord le contrat REST de réservation du module WordPress et le thème qui
+reconnaît ces publications. Appliquer la migration D1 `0012_studio_public_slugs.sql`
+dans l’ordre prévu. Les références internes historiques restent utilisables.
+Le Studio conserve le slug et le permalien renvoyés par WordPress et réutilise
+un média transféré lorsqu’il retrouve sa référence dans la médiathèque.
+Une connexion OAuth continue d’utiliser les slugs historiques.
+
+### Nettoyage des cartes Instagram
+
+Appliquer la migration D1 `0013_instagram_asset_cleanup.sql` avant mise en
+service. Le Studio nettoie les nouvelles pièces jointes temporaires du carrousel
+après confirmation de sa publication par Meta. Une pièce jointe rattachée à un
+article ou dont l’identifiant, le slug ou l’URL ont changé reste en place. Les
+anciens transferts sont conservés. Une suppression non confirmée peut être
+reprise depuis le résultat de la publication, sans renvoyer le carrousel.
+
+Le Studio distingue les jetons signalés comme expirés et les droits refusés par
+Meta. Les droits de publication et de nettoyage suivent le rôle d’administration
+du Studio. La publication réelle et la validation des droits Meta demandent une
+recette dédiée.
+### Catalogue des publications
+
+Le Studio utilise le catalogue WordPress `heritage-libanais/v1/catalogue` par
+curseur. Activer la route côté WordPress avant la mise à jour du Studio pour
+inclure les pages d’événements historiques. Le flux public paginé d’articles
+reste disponible lorsqu’une installation WordPress ne fournit pas encore
+la route dédiée.
+
+### Quotas et listes Brevo
+
+Le Studio utilise un forfait e-mail actif renvoyé par Brevo. Le forfait Free
+conserve 50 crédits pour les autres envois et programme au plus 250
+destinataires par jour dans le calendrier de l’espace, avec 400 destinataires
+au plus par demande. Les forfaits payants peuvent dépasser 400 destinataires
+dans la limite des crédits disponibles et de la capacité de vérification des
+listes. Les quotas externes au Studio sont confirmés par Brevo au moment de
+la transmission.
+
+Depuis le calendrier, vérifier une campagne et nettoyer sa liste temporaire
+après que Brevo a confirmé l’état `sent`. Les listes permanentes, les campagnes
+en attente et les anciens lots dont la liste ne peut pas être vérifiée sont
+conservés. L’action peut être reprise après une erreur du fournisseur.
