@@ -249,7 +249,9 @@
 #cloud-save-status:empty,#message:empty,#wordpress-connection-status:empty,#publication-feedback:empty{display:none}
 
 /* Editorial management uses the shared paper, ink and red accents. */
+.event-workspace { scroll-margin-top: 85px; }
 .event-workspace .review-panel { min-height: 340px; }
+.event-workspace #review-title { scroll-margin-top: 100px; }
 .event-workspace #proposal-empty { padding: 48px 24px; text-align: center; background: #f7f4ec; }
 .event-workspace #site-preview { margin-top: 0; }
 .event-workspace .event-fields .fields.two { grid-template-columns: minmax(0, 1fr); }
