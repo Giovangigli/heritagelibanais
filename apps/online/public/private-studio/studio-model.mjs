@@ -72,6 +72,23 @@ export const EVENT_ICONS = Object.freeze({
   "10-montagnes-village": "Montagnes et village",
   "11-arcades": "Arcades",
   "12-byblos": "Byblos",
+  "13-oud": "Oud",
+  "14-dabke": "Dabké",
+  "15-manouche": "Man’ouché",
+  "16-amphore": "Amphore",
+  "17-alphabet-phenicien": "Alphabet phénicien",
+  "18-citadelle-tripoli": "Citadelle de Tripoli",
+  "19-souk": "Souk traditionnel",
+  "20-vigne": "Vigne",
+  "22-jasmin": "Jasmin",
+  "24-maison-libanaise": "Maison libanaise",
+  "25-trictrac": "Tawlé / trictrac",
+  "26-charbel": "Saint Charbel",
+  "27-tasse-cafe-fleur": "Tasse à café fleurie",
+  "28-shawarma": "Broche de shawarma",
+  "29-chariot-ambulant": "Chariot ambulant",
+  "30-kaake": "Kaaké au sésame",
+  "31-komboloi": "Komboloï",
   "cedar": "Cèdre (ancien)",
   "mountain": "Montagne (ancien)",
   "baalbek": "Baalbek (ancien)",
@@ -110,7 +127,7 @@ export function publicationMedia(dossier) {
   if (dossier.mediaMode !== 'photos') return [];
   const available = (dossier.media || []).filter(item => item.admis !== false);
   if (contentType(dossier) !== 'evenement') return available;
-  if (eventIcon(dossier)) return [];
+  if (eventIcon(dossier) && dossier.eventVisualMode === dossier.eventIcon) return [];
   return Object.hasOwn(dossier, 'eventImageId')
     ? available.filter(item => item.id === dossier.eventImageId).slice(0,1)
     : available.slice(0,1);

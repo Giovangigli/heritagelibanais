@@ -103,6 +103,8 @@ test('event publishing keeps only the selected image without removing images fro
   const dossier={contentType:'evenement',mediaMode:'photos',media:[{id:'a'},{id:'b'}],eventImageId:'b'};
   assert.deepEqual(publicationMedia(dossier).map(item=>item.id),['b']);
   assert.deepEqual(publicationMedia({...dossier,eventImageId:null}),[]);
+  assert.deepEqual(publicationMedia({...dossier,eventIcon:'13-oud',eventVisualMode:'photo'}).map(item=>item.id),['b']);
+  assert.deepEqual(publicationMedia({...dossier,eventIcon:'cedar',eventVisualMode:'cedar'}),[]);
   assert.deepEqual(publicationMedia({...dossier,contentType:'recit'}).map(item=>item.id),['a','b']);
   assert.equal(dossier.media.length,2);
 });
@@ -113,7 +115,7 @@ test('approved heritage pictograms preserve stable keys and both variants', asyn
   const {eventIconPreviewUrl}=await import('../public/private-studio/studio-event-page.mjs');
   const {access}=await import('node:fs/promises');
   const keys=Object.keys(EVENT_ICONS).filter(key=>/^\d{2}-/.test(key));
-  assert.equal(keys.length,12);
+  assert.equal(keys.length,29);
   for(const key of keys){
     assert.equal(eventIcon({eventIcon:key}),key);
     assert.match(eventIconPreviewUrl(key),new RegExp('/pictogrammes/clair/'+key+'\\.svg$'));
