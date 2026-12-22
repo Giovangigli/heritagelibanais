@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
+  <link rel="stylesheet" href="studio-bug-report.css">
   <title>Studio privé · Héritage Libanais</title>
   <link rel="stylesheet" href="studio-publication.css">
   <link rel="stylesheet" href="studio-preview.css?v=gabarits-v1">
@@ -13,7 +14,7 @@
   <a class="skip" href="#main">Aller au dossier</a>
   <header class="topbar">
     <div class="brand"><img src="../dist/assets/embleme-clair.svg" alt="Héritage Libanais"><span>Studio éditorial <small>Récits et évènements</small></span></div>
-    <span class="private-badge">Espace privé</span><a id="admin-connection-link" href="/setup" class="button secondary" hidden>Réglages</a>
+    <div class="studio-header-actions"><span class="private-badge">Espace privé</span><button id="report-bug" type="button" class="button secondary" hidden>Signaler un bug</button><a id="admin-connection-link" href="/setup" class="button secondary" hidden>Réglages</a></div>
   </header>
   <p id="studio-loading" class="shell hint" role="status">Ouverture de votre dossier privé…</p>
   <main id="main" class="shell" inert>
@@ -119,7 +120,7 @@
           </details>
           <p id="intake-status" class="hint">Vérification de la connexion au modèle…</p>
           <p id="compose-feedback" class="feedback" role="status" aria-live="polite" hidden></p>
-          <div class="action-row"><button id="dossier-preview-button" type="submit" class="button primary">Générer l’aperçu</button></div>
+          <div class="action-row"><button id="dossier-preview-button" type="submit" class="button primary">Générer l’aperçu</button><button id="report-compose-bug" type="button" class="button secondary" hidden>Signaler ce problème</button></div>
         </form>
       </section>
       <div id="studio-output" class="output-column">
@@ -394,5 +395,25 @@
       </section>
     </section>
   </main>
+  <dialog id="bug-report-dialog" aria-labelledby="bug-report-title">
+    <h2 id="bug-report-title">Signaler un bug</h2>
+    <form id="bug-report-form" class="fields">
+      <label>Titre <input id="bug-report-summary" required maxlength="120" placeholder="Ex. L’aperçu ne se génère pas"></label>
+      <label>Que s’est-il passé ? <textarea id="bug-report-description" required maxlength="2000" rows="4" placeholder="Indiquez les étapes, le problème et le résultat attendu."></textarea></label>
+      <label>Contexte technique (modifiable) <textarea id="bug-report-context" maxlength="1000" rows="4"></textarea></label>
+      <p class="hint">Le ticket sera enregistré dans le registre GitHub privé. Vérifiez le contenu avant de l’envoyer. Ne joignez ni mot de passe, ni jeton, ni données personnelles.</p>
+      <p id="bug-report-status" class="feedback" role="status" aria-live="polite" hidden></p>
+      <div class="action-row">
+        <button id="bug-report-submit" type="submit" class="button primary">Envoyer le signalement</button>
+        <button id="bug-report-close" type="button" class="button secondary">Fermer</button>
+      </div>
+      <div class="bug-report-links">
+        <a id="bug-report-tracker" target="_blank" rel="noopener noreferrer" href="https://github.com/Giovangigli/heritage-libanais-wordpress/issues?q=is%3Aissue+%22%5BBug+Studio%5D%22">Suivre les bugs sur GitHub</a>
+        <button id="bug-report-copy" type="button" class="button secondary" hidden>Copier le signalement</button>
+        <a id="bug-report-manual" href="https://github.com/Giovangigli/heritage-libanais-wordpress/issues/new" target="_blank" rel="noopener noreferrer" hidden>Créer le ticket sur GitHub</a>
+        <a id="bug-report-result" target="_blank" rel="noopener noreferrer" hidden>Voir le ticket</a>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

@@ -3,6 +3,7 @@ declare namespace Cloudflare {
     DB?: D1Database;
     BUCKET?: R2Bucket;
     STUDIO_CONNECTION_KEY?: string;
+    STUDIO_BUG_REPORTS_TOKEN?: string;
     N8N_STUDIO_WEBHOOK_TOKEN?: string;
     BREVO_API_KEY?: string;
     WORDPRESS_ACCESS_TOKEN?: string;

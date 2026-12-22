@@ -1,3 +1,4 @@
+import {setupBugReport,rememberCompositionError,clearCompositionError} from './studio-bug-report.mjs';
 import {composeMail,EVENT_MAILS,renderAutomationPreview} from './brevo-email.mjs';
 import {eventIconPreviewUrl,renderEventPage} from './studio-event-page.mjs';
 import { workflowStepIndex, emptyState, emptyEvent, contentType, EVENT_ICONS, eventIcon, eventPreviewMatches, separateDossiers, eventDetails, dossierGaps, hasIntake, saveDossier, createProposal, proposalSlides, publicationMedia, publicationTextIssue, archive, createStudioSession, requestStudioComposition } from './studio-model.mjs';
@@ -25,6 +26,7 @@ try {
   if (!$('studio-loading').querySelector('a')) $('studio-loading').textContent = error.message + ' Rechargez la page pour réessayer.';
   throw error;
 }
+setupBugReport();
 const previousStorageKey = 'heritage-studio-mvp-v1';
 const storageKey = previousStorageKey + ':' + studioAccess.storageScope;
 try {
@@ -430,7 +432,10 @@ function feedback(message, error = false, id = 'message') {
   const target = $(id) || $('message');
   target.textContent = message;
   target.classList.toggle('error', error);
-  if (id === 'compose-feedback') target.hidden = !message;
+  if (id === 'compose-feedback') {
+    target.hidden = !message;
+    if (!error) clearCompositionError();
+  }
 }
 function checkedTime(value) {
   const time = Date.parse(value);
@@ -1342,7 +1347,10 @@ form.addEventListener('submit', async (event) => {
       focusStep('review-title');
     });
   } catch (error) {
-    if (session.isCurrent(job)) showComposeFeedback(error.message, true);
+    if (session.isCurrent(job)) {
+      rememberCompositionError(error);
+      showComposeFeedback(error.message, true);
+    }
   } finally {
     if (session.finish(job)) syncGenerationControls();
   }

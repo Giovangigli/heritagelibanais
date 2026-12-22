@@ -589,3 +589,52 @@ test('D1 failure after publication recovers the WordPress ID and persists the ac
   assert.equal(row.post_id,71);
   assert.equal(row.reserved,1);
 });
+
+test('Studio bug reports are private, authenticated and created only once per submission', async () => {
+  const {env}=setup();
+  configureWorkspace(env);
+  env.STUDIO_BUG_REPORTS_TOKEN='test-repository-token';
+  const input={summary:'Aperçu bloqué',description:'Reproduction de test',context:'Code : job_not_found',extra:'do not send'};
+  const calls=[];
+  const fetchImpl=async(url,options)=>{
+    calls.push({url,options});
+    if (!options.method) return Response.json({private:true,full_name:'Giovangigli/heritage-libanais-wordpress'});
+    assert.equal(options.method,'POST');
+    assert.equal(options.headers.Authorization,'Bearer test-repository-token');
+    const body=JSON.parse(options.body);
+    assert.equal(body.title,'[Bug Studio] Aperçu bloqué');
+    assert.match(body.body,/job_not_found/);
+    assert.doesNotMatch(body.body,/do not send|test-repository-token|editor@example.org/);
+    return Response.json({number:123,html_url:'https://example.invalid/'},{status:201});
+  };
+  const denied=await handleStudioRequest(request('/api/bug-reports','POST',input),env,null,{fetchImpl});
+  assert.equal(denied.status,401);
+  const wrongOrigin=await handleStudioRequest(request('/api/bug-reports','POST',input,{origin:'https://other.example'}),env,editor,{fetchImpl});
+  assert.equal(wrongOrigin.status,403);
+  const invalid=await handleStudioRequest(request('/api/bug-reports','POST',{summary:'',description:'x'}),env,editor,{fetchImpl});
+  assert.equal(invalid.status,400);
+  assert.equal(calls.length,0);
+  const status=await handleStudioRequest(request('/api/bug-reports'),env,editor,{fetchImpl});
+  assert.deepEqual(await status.json(),{available:true});
+  assert.equal(calls.length,0);
+  const created=await handleStudioRequest(request('/api/bug-reports','POST',input),env,editor,{fetchImpl});
+  assert.equal(created.status,201);
+  assert.deepEqual(await created.json(),{number:123,url:'https://github.com/Giovangigli/heritage-libanais-wordpress/issues/123'});
+  assert.equal(calls.length,2);
+});
+
+test('Studio bug reporting refuses to write to a public or inaccessible repository', async () => {
+  const {env}=setup();
+  configureWorkspace(env);
+  env.STUDIO_BUG_REPORTS_TOKEN='test-token';
+  const input={summary:'Test',description:'Problème simulé'};
+  let calls=0;
+  const fetchImpl=async()=>{calls++;return Response.json({private:false,full_name:'Giovangigli/heritage-libanais-wordpress'});};
+  const rejected=await handleStudioRequest(request('/api/bug-reports','POST',input),env,user,{fetchImpl});
+  assert.equal(rejected.status,503);
+  assert.equal(calls,1);
+  delete env.STUDIO_BUG_REPORTS_TOKEN;
+  const missing=await handleStudioRequest(request('/api/bug-reports','POST',input),env,user,{fetchImpl});
+  assert.equal(missing.status,503);
+  assert.equal(calls,1);
+});
