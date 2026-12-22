@@ -163,16 +163,26 @@ async function refreshPublicationList(){
     const posts=(result.posts||[]).filter(post=>!filter||post.status===filter);
     for(const post of posts){
       const item=document.createElement('li');
-      const link=document.createElement('a');link.href=post.url;link.target='_blank';link.rel='noopener';link.textContent=(post.type==='evenement'?'Événement · ':'Récit · ')+post.title;
-      const label=document.createElement('span');label.textContent=post.status==='publish'?' · En ligne':' · Dans la corbeille';
-      item.append(link,label);
+      item.className='publication-card';
+      const meta=document.createElement('div');meta.className='publication-card-meta';
+      const kind=document.createElement('span');kind.textContent=post.type==='evenement'?'Événement':'Récit';
+      const label=document.createElement('span');label.className='publication-state';label.dataset.state=post.status;label.textContent=post.status==='publish'?'En ligne':'Corbeille';
+      meta.append(kind,label);
+      const heading=document.createElement('h3');heading.textContent=post.title;
+      item.append(meta,heading);
+      const created=new Date(post.created_at);
+      if(post.created_at&&!Number.isNaN(created.getTime())){
+        const date=document.createElement('time');date.dateTime=created.toISOString();date.textContent=created.toLocaleDateString('fr-FR',{dateStyle:'long',timeZone:'Europe/Paris'});item.append(date);
+      }
+      const actions=document.createElement('div');actions.className='publication-card-actions';item.append(actions);
       if(post.status==='publish'){
+        const link=document.createElement('a');link.href=post.url;link.target='_blank';link.rel='noopener';link.className='button primary';link.textContent='Voir sur le site ↗︎';actions.append(link);
         if (post.editable || state.draft?.wordpressPostId === post.post_id || state.otherDossier?.draft?.wordpressPostId === post.post_id) {
           const edit=document.createElement('button');edit.type='button';edit.className='button secondary';edit.textContent='Modifier dans le Studio';
-          edit.addEventListener('click',()=>openPublishedDossier(post,edit));item.append(edit);
+          edit.addEventListener('click',()=>openPublishedDossier(post,edit));actions.append(edit);
         }
         const button=document.createElement('button');button.type='button';button.className='button secondary';button.textContent='Retirer du site';
-        button.addEventListener('click',()=>trashPublication(post.post_id));item.append(button);
+        button.addEventListener('click',()=>trashPublication(post.post_id));actions.append(button);
       }else if(post.status==='trash'){
         const button=document.createElement('button');button.type='button';button.className='button secondary';button.textContent='Restaurer sur le site';
         button.addEventListener('click',async()=>{
@@ -182,7 +192,7 @@ async function refreshPublicationList(){
             if(result.state){state=result.state;cloudRevision=result.revision;localStorage.setItem(storageKey,JSON.stringify(state));localStorage.setItem(storageKey+'-revision',String(cloudRevision));render();}
             await refreshPublicationList();$('publications-status').textContent='Publication restaurée sur WordPress.';
           }catch(error){status.textContent=error.message;}
-        });item.append(button);
+        });actions.append(button);
       }
       list.append(item);
     }
@@ -552,9 +562,16 @@ function updateEventVisual() {
 function updatePreviewVisibility() {
   const waitingForEvent = form.elements.contentType.value === 'evenement' &&
     currentProposal()?.output?.siteEvent !== true;
-  $('studio-output').hidden = waitingForEvent && !state.draft;
-  $('studio-review').hidden = waitingForEvent;
-  $('studio-workspace').classList.toggle('event-workspace', waitingForEvent || currentProposal()?.output?.siteEvent === true);
+  const isEvent = form.elements.contentType.value === 'evenement';
+  $('studio-output').hidden = false;
+  $('studio-review').hidden = false;
+  $('studio-workspace').classList.toggle('event-workspace', isEvent);
+  if (waitingForEvent) {
+    $('proposal-empty').textContent = 'Renseignez les informations de l’événement à gauche, puis cliquez sur « Prévisualiser la page ».';
+    $('review-help').textContent = 'Vérifiez ici le rendu de votre événement sur le site.';
+  } else if ($('proposal-empty').textContent.startsWith('Renseignez les informations de l’événement')) {
+    $('proposal-empty').textContent = 'Votre proposition apparaîtra ici après la composition.';
+  }
 }
 function renderMedia() {
   const visible = form.elements.contentType.value === 'evenement'
@@ -1090,10 +1107,11 @@ function renderWorkflow() {
 function render() {
   renderWorkflow();
   updatePreviewVisibility();
-  $('proposal-empty').hidden = state.proposals.length > 0;
-  $('proposal-area').hidden = state.proposals.length === 0;
+  const hasPreview = state.proposals.length > 0 && (contentType(state.dossier) !== 'evenement' || currentProposal()?.output?.siteEvent === true);
+  $('proposal-empty').hidden = hasPreview;
+  $('proposal-area').hidden = !hasPreview;
   $('story-version-bar').hidden = contentType(state.dossier) === 'evenement' || state.proposals.length < 2;
-  if (state.proposals.length) {
+  if (hasPreview) {
     const select = $('version-select'); select.replaceChildren();
     state.proposals.forEach((entry) => {
       const option = document.createElement('option'); option.value = entry.number; option.textContent = 'V' + entry.number; select.append(option);
@@ -1129,7 +1147,9 @@ function render() {
   } else {
     $('site-preview').hidden = true;
     $('review-title').textContent = 'Aperçu';
-    $('review-help').textContent = 'Relisez les cartes. Vos modifications apparaissent dans l’aperçu.';
+    $('review-help').textContent = contentType(state.dossier) === 'evenement'
+      ? 'Vérifiez ici le rendu de votre événement sur le site.'
+      : 'Relisez les cartes. Vos modifications apparaissent dans l’aperçu.';
     $('version-select').replaceChildren();
     $('version-date').textContent = '';
     renderPublicationControls();
@@ -1622,7 +1642,7 @@ const mailingFlowAudiences={
   event_registrants:'Inscrits à l’événement',
 };
 const flowStatuses={
-  ready:'À valider',upcoming:'À venir',waiting:'En attente',disabled:'Désactivé',skipped:'Étape ignorée',
+  ready:'À valider',upcoming:'À valider',approved:'Validé · programmé',waiting:'En attente',disabled:'Désactivé',skipped:'Étape ignorée',
   submitted:'Transmis à Brevo',review:'À vérifier',external:'Système d’inscription',cancelled:'Annulé',
 };
 let selectedFlowStep=null;
@@ -1871,7 +1891,8 @@ $('mailing-flow-refresh')?.addEventListener('click',loadPublicationFlow);
 $('mailing-flow-clear')?.addEventListener('click',()=>selectFlowStep(null));
 $('mailing-flow-open')?.addEventListener('change',()=>scheduleMailingPreview());
 function mailingInput() {
-  const input={postId:mailingPost().id,purpose:mailingPurpose(),audience:mailingAudience()};
+  const input={postId:mailingPost().id,purpose:mailingPurpose(),audience:mailingAudience(),approve:!(mailingPost()?.registrationSource==='external'&&mailingAudience()!=='newsletter')};
+  if(!selectedFlowStep&&input.approve&&$('mailing-date').value)input.approvalDay=$('mailing-date').value;
   if(selectedFlowStep){
     input.flowStep=selectedFlowStep.id;
     input.registrationsOpen=$('mailing-flow-open').checked;
@@ -1906,7 +1927,10 @@ function updateMailingQuotaNote(immediate) {
 function updateMailingAudience() {
   const post=mailingPost();
   const selected=mailingAudience();
-  const immediate=Boolean(selectedFlowStep)||selected==='newsletter_unregistered';
+  const automatic=Boolean(post)&&!(post.registrationSource==='external'&&selected!=='newsletter');
+  $('mailing-date-field').hidden=!automatic||Boolean(selectedFlowStep);
+  $('mailing-date').min=new Intl.DateTimeFormat('fr-CA',{timeZone:'Europe/Paris'}).format(new Date());
+  const immediate=!automatic&&(Boolean(selectedFlowStep)||selected==='newsletter_unregistered');
   const external=post?.registrationSource==='external';
   $('mailing-external').hidden=!external||selected==='newsletter';
   $('mailing-event-list').hidden=!studioAccess.canScheduleMailing||
@@ -1914,11 +1938,12 @@ function updateMailingAudience() {
   $('mailing-sync-status').textContent='La liste Brevo est réservée aux inscriptions à cet événement.';
   $('mailing-sync-list').textContent='Synchroniser les inscrits dans Brevo';
   updateMailingQuotaNote(immediate);
-  $('mailing-send-title').textContent=immediate?'3. Envoyer maintenant':'3. Programmer l’envoi';
-  $('mailing-confirm-label').textContent=immediate
+  if(automatic)$('mailing-quota-note').textContent='Envoi automatique à 10 h (heure de Paris). Les destinataires seront actualisés le jour prévu.';
+  $('mailing-send-title').textContent=automatic?'3. Valider l’envoi':immediate?'3. Envoyer maintenant':'3. Programmer l’envoi';
+  $('mailing-confirm-label').textContent=automatic?'J’ai relu le contenu et je valide son envoi automatique à la date prévue, avec les destinataires actualisés.':immediate
     ? 'J’ai relu le contenu, le lien et les destinataires. Je veux envoyer ce mail maintenant.'
     : 'J’ai relu le contenu, le lien et les destinataires. Je veux programmer cet envoi dans Brevo.';
-  $('mailing-send').textContent=selectedFlowStep?'Envoyer maintenant':
+  $('mailing-send').textContent=automatic?'Valider et programmer':selectedFlowStep?'Envoyer maintenant':
     immediate?'Revérifier et envoyer':'Programmer dans Brevo';
 }
 function loadMailingEditor(preferredAudience) {
@@ -2018,7 +2043,7 @@ async function loadMailingPreview() {
     const excluded=audience.kind==='newsletter_unregistered'&&audience.excludedCount!==null
       ? ` · ${audience.excludedCount} abonné(s) déjà inscrit(s) exclu(s)` : '';
     $('mailing-audience').textContent=label+count+excluded+(audience.problem?' — '+audience.problem:'');
-    $('mailing-preview-status').textContent='';
+    $('mailing-preview-status').textContent=result.approvalAt?'Envoi prévu le '+new Date(result.approvalAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',dateStyle:'long',timeStyle:'short'}):'';
     updateMailingSend();
   }catch(error){
     if(controller.signal.aborted)return;
@@ -2203,7 +2228,7 @@ async function refreshMailingConnection(){
     $('mailing-setup').open = keyNeedsSetup;
     mailingCanSend = studioAccess.canScheduleMailing && result.readyToSend === true;
     mailingDayCap=Number.isSafeInteger(result.dayCap)?result.dayCap:null;
-    updateMailingQuotaNote(Boolean(selectedFlowStep)||mailingAudience()==='newsletter_unregistered');
+    updateMailingAudience();
     const messages = {
       credentials_missing: 'L’administrateur doit configurer la connexion à Brevo.',
       credentials_rejected: 'L’administrateur doit vérifier la connexion à Brevo.',
@@ -2270,6 +2295,56 @@ function showMailModel(){
 $('mail-model').addEventListener('change',showMailModel);
 $('mail-library').addEventListener('toggle',event=>{if(event.target.open)showMailModel();});
 
+let mailMonth;
+let mailMonthEntries=[];
+let mailMonthToday='';
+
+function renderMailMonth(){
+  const grid=$('mail-month-grid');
+  grid.replaceChildren();
+  const year=mailMonth.getUTCFullYear();
+  const month=mailMonth.getUTCMonth();
+  $('mail-month-title').textContent=new Intl.DateTimeFormat('fr-FR',{month:'long',year:'numeric',timeZone:'UTC'}).format(mailMonth);
+  for(const name of ['Lun','Mar','Mer','Jeu','Ven','Sam','Dim']){
+    const weekday=document.createElement('span');weekday.className='mail-weekday';weekday.textContent=name;grid.append(weekday);
+  }
+  const offset=(mailMonth.getUTCDay()+6)%7;
+  const length=new Date(Date.UTC(year,month+1,0)).getUTCDate();
+  for(let index=0;index<Math.ceil((offset+length)/7)*7;index++){
+    const number=index-offset+1;
+    if(number<1||number>length){
+      const blank=document.createElement('div');blank.className='mail-day blank';blank.setAttribute('aria-hidden','true');grid.append(blank);continue;
+    }
+    const date=new Date(Date.UTC(year,month,number)).toISOString().slice(0,10);
+    const entries=mailMonthEntries.filter(entry=>entry.date===date);
+    const cell=document.createElement(entries.length?'button':'div');
+    cell.className='mail-day';
+    if(date===mailMonthToday)cell.classList.add('today');
+    const numeral=document.createElement('span');numeral.className='mail-day-number';numeral.textContent=number;cell.append(numeral);
+    if(entries.length){
+      cell.type='button';
+      cell.setAttribute('aria-label',`${new Intl.DateTimeFormat('fr-FR',{dateStyle:'full',timeZone:'UTC'}).format(new Date(date))} · ${entries.length} envoi(s)`);
+      for(const entry of entries.slice(0,2)){
+        const marker=document.createElement('span');marker.className='mail-marker '+(entry.step?'proposed':'scheduled');marker.textContent=entry.title;cell.append(marker);
+      }
+      const count=document.createElement('span');count.className='mail-day-count';count.textContent=`${entries.length} envoi${entries.length>1?'s':''}`;cell.append(count);
+      cell.addEventListener('click',()=>{
+        const target=$('mail-date-'+date);
+        if(!target)return;
+        const history=target.closest('details');if(history)history.open=true;
+        target.scrollIntoView({block:'start'});target.focus({preventScroll:true});
+      });
+    }
+    grid.append(cell);
+  }
+}
+for(const [id,direction] of [['mail-month-prev',-1],['mail-month-next',1],['mail-month-today',0]]){
+  $(id).addEventListener('click',()=>{
+    mailMonth=direction?new Date(Date.UTC(mailMonth.getUTCFullYear(),mailMonth.getUTCMonth()+direction,1)):new Date(mailMonthToday.slice(0,7)+'-01T00:00:00Z');
+    renderMailMonth();
+  });
+}
+
 function renderMailAgenda({calendar,scheduled}){
   const zone={timeZone:'Europe/Paris'};
   const day=new Intl.DateTimeFormat('fr-CA',zone);
@@ -2288,8 +2363,11 @@ function renderMailAgenda({calendar,scheduled}){
     const at=new Date(job.at);
     entries.push({date:day.format(at),title:job.title,at:at.getTime(),cleanupJobId:job.cleanupJobId,
       detail:[time.format(at),job.step?flowLabel(job.step):mailModels[job.purpose],
-        job.status==='submitted'?'Transmis à Brevo':'Programmé dans Brevo'].join(' · ')});
+        job.status==='approved'?'Validé · envoi automatique':['approval_failed','needs_review','preparing'].includes(job.status)?'À vérifier · '+(job.error||'envoi en cours ou résultat à confirmer'):job.status==='submitted'?'Transmis à Brevo':'Programmé dans Brevo'].join(' · '),approvalJobId:job.approvalJobId,status:job.status});
   }
+  mailMonthToday=today;
+  mailMonthEntries=entries;
+  mailMonth ??= new Date(today.slice(0,7)+'-01T00:00:00Z');
   const days=$('mail-days');
   days.replaceChildren();
   const history=document.createElement('details');
@@ -2302,11 +2380,13 @@ function renderMailAgenda({calendar,scheduled}){
     if(previous!==entry.date){
       const heading=document.createElement('h3');
       heading.textContent=(entry.date===today?'Aujourd’hui · ':'')+label.format(new Date(entry.date+'T12:00Z'));
+      heading.id='mail-date-'+entry.date;heading.tabIndex=-1;
       container.append(heading);
       previous=entry.date;
     }
     const row=document.createElement('div');
     row.className='mail-entry';
+    row.dataset.kind=entry.step?'proposed':'scheduled';
     const title=document.createElement('strong');
     const detail=document.createElement('small');
     title.textContent=entry.title;
@@ -2356,6 +2436,11 @@ function renderMailAgenda({calendar,scheduled}){
       }
       row.append(actions);
     }
+    if(entry.approvalJobId&&studioAccess.canScheduleMailing){
+      const cancel=document.createElement('button');cancel.type='button';cancel.className='button secondary';cancel.textContent='Retirer la validation';
+      cancel.addEventListener('click',async()=>{cancel.disabled=true;try{await mailingJson('/api/mailing/cancel-approved',{method:'POST',body:JSON.stringify({jobId:entry.approvalJobId})});await mailingRefresh();}catch(error){$('mail-calendar-status').textContent=error.message;}finally{cancel.disabled=false;}});
+      row.append(cancel);
+    }
     if(entry.cleanupJobId && studioAccess.canScheduleMailing){
       row.append(mailingCleanupButton(entry.cleanupJobId,$('mail-calendar-status'),mailingRefresh));
     }
@@ -2363,6 +2448,8 @@ function renderMailAgenda({calendar,scheduled}){
   }
   $('mail-calendar-status').textContent=days.childElementCount?'':'Aucun envoi à venir.';
   if(history.childElementCount>1)days.append(history);
+  $('mail-month').hidden=false;
+  renderMailMonth();
 }
 
 async function changeCalendarEntry(entry,action,body,button){
@@ -2385,6 +2472,7 @@ async function mailingRefresh(){
   const request=++mailingCatalogueRequest;
   mailingInvalidate();
   $('mail-days').replaceChildren();
+  $('mail-month').hidden=true;
   $('mail-calendar-status').textContent='Chargement du calendrier…';
   $('mailing-post-note').textContent='Lecture des publications…';
   const select=$('mailing-post');
@@ -2425,7 +2513,7 @@ async function mailingRefresh(){
 }
 function mailingShowJob(job){
   const box=$('mailing-job');box.replaceChildren();box.hidden=false;
-  const title=document.createElement('strong');title.textContent=job.status==='submitted'?'Envoi déclenché dans Brevo':job.status==='scheduled'?'Envoi programmé dans Brevo':job.status==='not_sent'?'Envoi interrompu avant transmission':'Envoi à vérifier dans Brevo';box.append(title);
+  const title=document.createElement('strong');title.textContent=job.status==='approved'?'Envoi validé · '+new Date(job.approval.at).toLocaleString('fr-FR',{timeZone:'Europe/Paris',dateStyle:'long',timeStyle:'short'}):job.status==='submitted'?'Envoi déclenché dans Brevo':job.status==='scheduled'?'Envoi programmé dans Brevo':job.status==='not_sent'?'Envoi interrompu avant transmission':'Envoi à vérifier dans Brevo';box.append(title);
   const content=document.createElement('p');content.textContent=job.title||'';box.append(content);
   for(const part of job.batches||[]){const line=document.createElement('p');const date=part.scheduledAt?new Date(part.scheduledAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',dateStyle:'full',timeStyle:'short'}):'';line.textContent=[`${part.count} destinataire(s)`,date,part.campaignId?'campagne Brevo '+part.campaignId:''].filter(Boolean).join(' · ');box.append(line);}
   if(job.error){const error=document.createElement('p');error.textContent=job.error;box.append(error);}
@@ -2702,6 +2790,7 @@ $('mailing-connect').addEventListener('click',async()=>{
   catch(e){$('mailing-connection-status').textContent=e.message;}
   finally{button.disabled=false;}
 });
+$('mailing-date').addEventListener('change',()=>scheduleMailingPreview());
 $('mailing-preview').addEventListener('click',()=>scheduleMailingPreview());
 $('mailing-send').addEventListener('click',async()=>{
   const preview=mailingPreview;
@@ -2711,12 +2800,12 @@ $('mailing-send').addEventListener('click',async()=>{
   $('mailing-send-status').textContent=preview.audience.kind==='newsletter_unregistered'
     ? 'Nouvelle vérification des destinataires…' : 'Programmation dans Brevo…';
   try{
-    const {job}=await mailingJson('/api/mailing/send',{method:'POST',body:JSON.stringify({
-      ...preview.input,contentHash:preview.contentHash,requestId:preview.requestId,confirmed:true,
+    const {job}=await mailingJson(preview.approvalAt?'/api/mailing/approve':'/api/mailing/send',{method:'POST',body:JSON.stringify({
+      ...preview.input,contentHash:preview.contentHash,requestId:preview.requestId,confirmed:true,approvalAt:preview.approvalAt,approvalHash:preview.approvalHash,
     })});
     mailingShowJob(job);
     if(preview.input.flowStep)void loadPublicationFlow();
-    $('mailing-send-status').textContent=job.status==='submitted'?'Envoi déclenché dans Brevo.'
+    $('mailing-send-status').textContent=job.status==='approved'?'Envoi validé, il partira automatiquement à 10 h le jour prévu.':job.status==='submitted'?'Envoi déclenché dans Brevo.'
       :job.status==='scheduled'?'Envoi programmé.':'Une étape doit être vérifiée dans Brevo.';
     if(mailingPreview===preview)mailingPreview=null;
   }catch(error){
