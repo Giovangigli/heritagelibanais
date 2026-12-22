@@ -7,7 +7,7 @@
   <title>Studio privé · Héritage Libanais</title>
   <link rel="stylesheet" href="studio-publication.css?v=editorial-layout">
   <link rel="stylesheet" href="studio-preview.css?v=gabarits-v1">
-  <script type="module" src="studio-publication.js?v=editorial-layout"></script>
+  <script type="module" src="studio-publication.js?v=mailing-approval"></script>
 </head>
 <body>
   <a class="skip" href="#main">Aller au dossier</a>
@@ -274,7 +274,7 @@
         <button type="button" class="studio-tab" id="mail-settings-tab">Réglages</button>
       </nav>
       <section id="mail-agenda">
-        <div class="mailing-card-head"><p class="hint">Tous les récits et événements · Heure de Paris<br>Déplacez ou retirez les propositions ici. L’envoi nécessite votre validation. Les campagnes déjà programmées se gèrent dans Brevo.</p>
+        <div class="mailing-card-head"><p class="hint">Tous les récits et événements · Heure de Paris<br>Déplacez ou retirez les propositions ici. Validez chaque e-mail avant son envoi automatique à 10 h (heure de Paris). Les destinataires sont actualisés le jour prévu.</p>
         <button class="button primary" id="mail-editor-tab" type="button">+ Préparer un envoi</button>
         <button class="button secondary" id="mail-reload" type="button">Actualiser</button></div>
         <p id="mail-calendar-status" role="status" tabindex="-1"></p>
@@ -284,7 +284,7 @@
             <div class="mail-month-controls"><button id="mail-month-prev" type="button" class="button secondary" aria-label="Mois précédent">←</button><button id="mail-month-today" type="button" class="button secondary">Aujourd’hui</button><button id="mail-month-next" type="button" class="button secondary" aria-label="Mois suivant">→</button></div>
           </div>
           <div id="mail-month-grid" class="mail-month-grid"></div>
-          <div class="mail-month-legend"><span class="mail-marker proposed">Proposition</span><span class="mail-marker scheduled">Programmé ou transmis à Brevo</span></div>
+          <div class="mail-month-legend"><span class="mail-marker proposed">À valider</span><span class="mail-marker scheduled">Validé, programmé ou transmis à Brevo</span></div>
         </section>
         <div id="mail-days"></div>
       </section>
@@ -396,6 +396,7 @@
           <button id="mailing-sync-list" type="button" class="button secondary">Synchroniser les inscrits dans Brevo</button>
           <p id="mailing-sync-status" class="hint" role="status">La liste Brevo est réservée aux inscriptions à cet événement.</p>
         </div>
+        <label id="mailing-date-field" hidden>Date d’envoi à 10 h (heure de Paris) <input id="mailing-date" type="date"><small class="hint">Sans date choisie, prochaine occurrence de 10 h.</small></label>
         <p id="mailing-quota-note" class="hint">Les envois sont programmés à 10 h, à partir du lendemain, selon le forfait Brevo.</p>
       </div>
       <div class="mailing-card">

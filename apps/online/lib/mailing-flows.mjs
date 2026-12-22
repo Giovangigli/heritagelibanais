@@ -70,8 +70,9 @@ export function publicationFlow(post, rules, jobs, now=Date.now(), dates=new Map
     }
     const job=jobs.find(job => job.flowStep === id) ?? existing;
     if (job) {
-      status = accepted.has(job.status) ? 'submitted' : 'review';
-      detail = status === 'submitted' ? 'Pris en charge par Brevo.' : 'Vérifier cette demande dans Brevo avant tout nouvel envoi.';
+      status = job.status==='approved'?'approved':accepted.has(job.status) ? 'submitted' : 'review';
+      if(job.approval?.at)date=parisDay.format(new Date(job.approval.at));
+      detail = status==='approved'?'Validé · envoi automatique à 10 h.':status === 'submitted' ? 'Pris en charge par Brevo.' : 'Vérifier cette demande avant tout nouvel envoi.';
     }
     return {id,status,date,detail,purpose,audience,registrationsOpen,minimumHours,eventAt};
   };

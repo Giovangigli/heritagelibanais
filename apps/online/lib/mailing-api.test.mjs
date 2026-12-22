@@ -757,3 +757,80 @@ test('Free immediate sending preserves the fifty-credit reserve', async () => {
   const body={...draft,confirmed:true,contentHash:preview.contentHash,requestId:crypto.randomUUID()};
   await assert.rejects(call('send',{...context,body}),{status:409,message:/réserve de 50/});
 });
+
+test('approved calendar reminders dispatch only at 10 Paris time with fresh recipients and cannot be duplicated',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2027-01-02T11:00:00Z')});
+  const {db}=database();
+  const event={id:81,link:'https://heritage-libanais.fr/rencontre/',title:{rendered:'Une rencontre'},content:{rendered:'<article class="event-hero studio-wordpress-registration"><time datetime="2027-01-24T18:00:00+01:00">Bientôt</time></article>'}};
+  let registrants=[{email:'first@example.test'}];
+  const brevo=eventProvider([]);
+  const options={db,env:{BREVO_API_KEY:'shared-service-key'},listWordPressRegistrations:async()=>registrants,
+    fetchImpl:async(url,params)=>new URL(url).hostname==='heritage-libanais.fr'?catalogFixture([event]):brevo.fetchImpl(url,params)};
+  const requestBody={postId:81,flowStep:'reminder',approve:true};
+  const preview=await (await call('preview',{...options,method:'POST',body:requestBody})).json();
+  assert.equal(preview.approvalAt,'2027-01-17T09:00:00.000Z');
+  assert.equal(preview.audience.problem,null);
+  const approve={...requestBody,approvalAt:preview.approvalAt,approvalHash:preview.approvalHash,confirmed:true};
+  await assert.rejects(call('approve',{...options,method:'POST',body:{...approve,confirmed:false}}),{status:400});
+  const saved=await (await call('approve',{...options,method:'POST',body:approve})).json();
+  assert.equal(saved.job.status,'approved');
+  assert.equal(brevo.transactional.length,0);
+  const calendar=await (await call('content?calendar=1',options)).json();
+  assert.equal(calendar.scheduled[0].status,'approved');
+  assert.equal(calendar.scheduled[0].at,preview.approvalAt);
+  const run=()=>call('run-approved',{...options,method:'POST',body:{},actor:owner,access:ownerAccess});
+  await assert.rejects(call('run-approved',{...options,method:'POST',body:{}}),{status:403});
+  t.mock.timers.setTime(Date.parse('2027-01-17T08:59:59Z'));
+  assert.equal((await (await run()).json()).processed,0);
+  registrants=[{email:'first@example.test'},{email:'new@example.test'}];
+  t.mock.timers.setTime(Date.parse('2027-01-17T09:00:00Z'));
+  await Promise.all([run(),run()]);
+  assert.equal(brevo.transactional.length,1);
+  assert.deepEqual(brevo.transactional[0].map(version=>version.to[0].email),['first@example.test','new@example.test']);
+  assert.equal((await (await run()).json()).processed,0);
+  const history=await (await call('jobs',options)).json();
+  assert.equal(history.jobs[0].status,'submitted');
+  assert.equal(history.jobs[0].actorUserId,editor.userId);
+});
+
+test('an approval can be withdrawn and a changed email is never dispatched',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2027-07-01T10:00:00Z')});
+  const {db}=database();
+  let title='Le cèdre';
+  const brevo=eventProvider([{id:1,email:'news@example.test',attributes:{HL_SIGNUP_SOURCE:'heritage-libanais.fr/la-lettre',HL_CONSENT_VERSION:'v1'}}]);
+  const options={db,env:{BREVO_API_KEY:'shared-service-key'},fetchImpl:async(url,params)=>new URL(url).hostname==='heritage-libanais.fr'?catalogFixture([{...published[0],title:{rendered:title}}]):brevo.fetchImpl(url,params)};
+  const input={postId:12,flowStep:'story',approve:true};
+  const approve=async()=>{
+    const preview=await (await call('preview',{...options,method:'POST',body:input})).json();
+    assert.equal(preview.approvalAt,'2027-07-02T08:00:00.000Z');
+    return (await (await call('approve',{...options,method:'POST',body:{...input,approvalAt:preview.approvalAt,approvalHash:preview.approvalHash,confirmed:true}})).json()).job;
+  };
+  const first=await approve();
+  await call('cancel-approved',{...options,method:'POST',body:{jobId:first.id}});
+  const second=await approve();assert.notEqual(first.id,second.id);
+  title='Titre modifié';
+  t.mock.timers.setTime(Date.parse('2027-07-02T08:00:00Z'));
+  const result=await (await call('run-approved',{...options,method:'POST',body:{},actor:owner,access:ownerAccess})).json();
+  assert.equal(result.results[0].status,'approval_failed');
+  assert.equal(brevo.campaigns.length,0);
+});
+
+test('a freely prepared newsletter uses its approved date and the current subscriber list',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:new Date('2027-07-01T10:00:00Z')});
+  const {db}=database();
+  const eligible=id=>({id,email:`subscriber${id}@example.test`,attributes:{HL_SIGNUP_SOURCE:'heritage-libanais.fr/la-lettre',HL_CONSENT_VERSION:'v1'}});
+  const contacts=[eligible(1)];
+  const brevo=eventProvider(contacts);
+  const options={db,env:{BREVO_API_KEY:'shared-service-key'},fetchImpl:(url,params)=>new URL(url).hostname==='heritage-libanais.fr'?catalogFixture(published):brevo.fetchImpl(url,params)};
+  const input={postId:12,purpose:'announcement',audience:'newsletter',approve:true,approvalDay:'2027-07-04'};
+  const preview=await (await call('preview',{...options,method:'POST',body:input})).json();
+  assert.equal(preview.approvalAt,'2027-07-04T08:00:00.000Z');
+  const approved=await (await call('approve',{...options,method:'POST',body:{...input,approvalAt:preview.approvalAt,approvalHash:preview.approvalHash,requestId:crypto.randomUUID(),confirmed:true}})).json();
+  assert.equal(approved.job.status,'approved');
+  contacts.push(eligible(2));brevo.directory.set(eligible(2).email,eligible(2));
+  t.mock.timers.setTime(Date.parse(preview.approvalAt));
+  const result=await (await call('run-approved',{...options,method:'POST',body:{},actor:owner,access:ownerAccess})).json();
+  assert.equal(result.results[0].status,'submitted');
+  assert.deepEqual([...brevo.lists.get(10).ids],[1,2]);
+  assert.deepEqual(brevo.sent,[1]);
+});
