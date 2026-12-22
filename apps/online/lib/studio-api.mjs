@@ -1,3 +1,4 @@
+import {bugReportingAvailable,createStudioBugReport} from './studio-bug-reports.mjs';
 import {registerForPublishedEvent} from './event-registration-api.mjs';
 import {validPayload,findDraft} from './bridge-contract.mjs';
 import {renderStoryEmail,renderEventEmail} from './brevo-email.mjs';
@@ -208,6 +209,14 @@ export async function handleStudioRequest(request,env,user,{fetchImpl=fetch,loca
     if(path==='/api/access'&&request.method==='GET'){
       const {role,canManageConnections,canScheduleMailing}=access;
       return json({role,canManageConnections,canScheduleMailing,storageScope:await studioStorageScope(user,access)});
+    }
+    if(path==='/api/bug-reports'&&['GET','POST'].includes(request.method)){
+      const available=bugReportingAvailable(env,access);
+      if(request.method==='GET')return json({available});
+      if(!available)throw error('Le signalement direct à GitHub doit être configuré par l’administration.',503);
+      const input=await bodyJson(request,16*1024);
+      try{return json(await createStudioBugReport(input,env.STUDIO_BUG_REPORTS_TOKEN.trim(),fetchImpl),201);}
+      catch(e){if(e.status)throw e;throw error('GitHub n’a pas confirmé le signalement. Vérifiez le registre avant de réessayer.',502);}
     }
     if(path==='/api/story-settings'&&['GET','POST'].includes(request.method)){
       if(!access.canManageConnections)throw error('Ce réglage est réservé à l’administration du Studio.',403);

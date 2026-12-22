@@ -124,3 +124,27 @@ test('approved heritage pictograms preserve stable keys and both variants', asyn
   assert.equal(eventIcon({eventIcon:'cedar'}),'cedar');
   assert.match(eventIconPreviewUrl('cedar'),/pictogram-cedar\.svg$/);
 });
+
+test('failed composition preserves diagnostic ticket and launch failure without resending the dossier', async () => {
+  const {requestStudioComposition}=await import('../public/private-studio/studio-model.mjs');
+  const ticket='12345678-1234-1234-1234-123456789012';
+  let clock=0;
+  const commands=[];
+  const fetchImpl=async(_url,options)=>{
+    const {transport}=JSON.parse(options.body);
+    commands.push(transport);
+    return transport.action==='start'
+      ? Response.json({error:'indisponible'},{status:502})
+      : Response.json({code:'job_not_found',error:'Demande introuvable'},{status:502});
+  };
+  await assert.rejects(requestStudioComposition({photos:[]},{ticket,fetchImpl,now:()=>clock,sleep:async duration=>{clock+=duration;}}), error=>{
+    assert.equal(error.message,'Demande introuvable');
+    assert.equal(error.diagnostic.ticket,ticket);
+    assert.equal(error.diagnostic.action,'poll');
+    assert.equal(error.diagnostic.code,'job_not_found');
+    assert.equal(error.diagnostic.startFailure.status,502);
+    return true;
+  });
+  assert.equal(commands.filter(command=>command.action==='start').length,1);
+  assert(commands.every(command=>command.ticket===ticket));
+});

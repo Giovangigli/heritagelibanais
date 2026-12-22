@@ -414,6 +414,7 @@ export async function requestStudioComposition(payload, options = {}) {
   } = options;
   if (!/^[a-zA-Z0-9_-]{24,128}$/.test(ticket)) throw new Error('Identifiant de suivi invalide.');
   const startedAt = now();
+  let startFailure;
   const ensureCurrent = () => {
     if (signal?.aborted) throw abortError();
     if (now() - startedAt >= timeoutMs) throw new Error('L’attente a dépassé huit minutes. Votre version est conservée.');
@@ -440,6 +441,7 @@ export async function requestStudioComposition(payload, options = {}) {
       ensureCurrent();
       if (!response.ok || result?.ok !== true || !result.output) {
         const error = new Error(result?.error || 'n8n n’a pas renvoyé de proposition lisible. Votre version est conservée.');
+        error.diagnostic = {status:response.status, code:/^[a-z_]{1,60}$/.test(result?.code || '') ? result.code : undefined};
         error.retryable = result?.code === 'job_not_found' ? now() - startedAt < 30000
           : !['invalid_composition_response', 'n8n_webhook_not_found', 'n8n_test_webhook_expired', 'job_expired', 'invalid_transport_request'].includes(result?.code)
             && !/\((?:401|403|404)\)/.test(result?.error || '')
@@ -450,6 +452,10 @@ export async function requestStudioComposition(payload, options = {}) {
     } catch (error) {
       ensureCurrent();
       if (timedOut || error instanceof TypeError || error.name === 'TimeoutError') error.retryable = true;
+      error.diagnostic = {
+        ...error.diagnostic, action:body.transport.action, ticket, elapsedMs:now() - startedAt,
+        ...(startFailure ? {startFailure} : {}),
+      };
       throw error;
     } finally {
       clearTimeout(timer);
@@ -473,6 +479,7 @@ export async function requestStudioComposition(payload, options = {}) {
     if (!isPending(accepted)) return accepted;
   } catch (error) {
     if (!error.retryable) throw error;
+    startFailure = {status:error.diagnostic?.status, code:error.diagnostic?.code || 'connection_error'};
   }
   const pollPayload = {
     schema: 1, dossier: { sourceText: 'Suivi de composition', media: [], mediaMode: 'none' },

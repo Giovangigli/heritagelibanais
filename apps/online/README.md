@@ -185,3 +185,9 @@ Depuis le calendrier, vérifier une campagne et nettoyer sa liste temporaire
 après que Brevo a confirmé l’état `sent`. Les listes permanentes, les campagnes
 en attente et les anciens lots dont la liste ne peut pas être vérifiée sont
 conservés. L’action peut être reprise après une erreur du fournisseur.
+
+## Signalement des bugs du Studio
+
+Le bouton **Signaler un bug** ouvre un formulaire. L'échec d'une composition propose aussi **Signaler ce problème** avec le message et, si disponibles, le ticket n8n, le code et l'état HTTP. L'utilisateur relit et modifie le contexte avant l'envoi. Le registre est le dépôt GitHub privé de référence, avec le préfixe `[Bug Studio]` pour retrouver les issues.
+
+Pour activer l'envoi direct, renseigner `STUDIO_BUG_REPORTS_TOKEN` comme secret d'hébergement côté serveur. Utiliser un jeton GitHub à permissions fines limité au dépôt privé et au droit **Issues: Read and write**. Le serveur vérifie la visibilité privée du dépôt avant toute création. Sans secret, le formulaire propose de copier son contenu et de créer une issue manuellement dans GitHub. Ne pas enregistrer le jeton dans le code ou les fichiers versionnés. Voir [GitHub REST API – Create an issue](https://docs.github.com/en/rest/issues/issues#create-an-issue).
